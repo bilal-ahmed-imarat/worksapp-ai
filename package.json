@@ -1,0 +1,21 @@
+{
+  "name": "worksapp-gateway",
+  "version": "0.4.0",
+  "description": "MCP gateway that lets employees use WorksApp from Claude with guardrails. Standalone: no changes to the WorksApp Laravel app.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "start": "node --use-system-ca --env-file=.env src/index.js",
+    "start:http": "node --use-system-ca --env-file=.env src/http.js",
+    "inspect": "npx @modelcontextprotocol/inspector node --use-system-ca --env-file=.env src/index.js",
+    "probe": "node --use-system-ca --env-file=.env scripts/probe.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.24.0",
+    "zod": "^3.25.0",
+    "mcp-remote": "^0.18.1"
+  }
+}
