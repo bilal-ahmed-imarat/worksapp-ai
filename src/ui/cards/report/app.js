@@ -1,4 +1,4 @@
-// One card for every v0.7 report (performance, pipeline, overdue, week, bookings, rebates,
+// One card for every v0.7/v0.8 report (incl. team leaderboard and team activity) (performance, pipeline, overdue, week, bookings, rebates,
 // lead profile, units). The server sends a small layout (tiles, bars, rows...) and this card
 // draws it in the approved style. All text is set with textContent, never parsed as HTML.
 import { el, header, countUp, tile, pill, startCard, askButton, reduced } from '../../shared/kit.js';
@@ -90,6 +90,31 @@ function section(s, i) {
       if (r.right) right.appendChild(el('div', 'amt', r.right));
       if (r.pill) right.appendChild(pill(r.pill, r.pillKind));
       row.appendChild(right);
+      box.appendChild(row);
+    }
+  } else if (s.type === 'leaders') {
+    // Leaderboard: rank medal, name + move, last month (grey) and this month (green) bars, value + change.
+    box.className += ' leaders';
+    if (s.legend?.length) {
+      const lg = el('div', 'legend lead-legend');
+      s.legend.forEach((t, k) => { const l = el('span', 'lg'); l.append(el('i', k === s.legend.length - 1 ? 'now' : 'was'), document.createTextNode(t)); lg.appendChild(l); });
+      box.appendChild(lg);
+    }
+    for (const r of s.items || []) {
+      const row = el('div', 'lrow');
+      row.appendChild(el('div', `medal m${Math.min(r.rank, 4)}`, String(r.rank)));
+      const who = el('div', 'who');
+      const nm = el('div', 'nm', r.name || '');
+      if (r.move === 'new') nm.appendChild(el('span', 'mv new', 'New'));
+      else if (typeof r.move === 'number' && r.move !== 0) nm.appendChild(el('span', `mv ${r.move > 0 ? 'up' : 'down'}`, `${r.move > 0 ? '▲' : '▼'}${Math.abs(r.move)}`));
+      who.append(nm, el('div', 'mt', r.meta || ''));
+      const bars = el('div', 'lbars');
+      if (typeof r.prev_pct === 'number') { const t = el('div', 'track thin'); const f = el('div', 'fill was grow'); f.style.width = `${Math.min(100, r.prev_pct)}%`; t.appendChild(f); bars.appendChild(t); }
+      const t2 = el('div', 'track'); const f2 = el('div', 'fill grow'); f2.style.width = `${Math.min(100, r.pct || 0)}%`; t2.appendChild(f2); bars.appendChild(t2);
+      const val = el('div', 'lval');
+      val.appendChild(el('div', 'amt', r.value || '0'));
+      if (r.delta) val.appendChild(el('div', `dl ${r.up === true ? 'up' : r.up === false ? 'down' : ''}`, r.delta));
+      row.append(who, bars, val);
       box.appendChild(row);
     }
   } else if (s.type === 'list') {

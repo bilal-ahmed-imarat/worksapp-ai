@@ -31,6 +31,11 @@ const ALLOWED_ROUTES = [
   ['GET', /^\/capstone\/construction-wise\/projects$/],
   ['GET', /^\/capstone\/construction-wise\/combined-inventory-categories$/],
   ['GET', /^\/capstone\/construction-wise\/combined-inventories$/],
+  // v0.8 team analytics for managers (read only; only name, team, region and counts are kept,
+  // see src/tools/team.js). WorksApp scopes these to the advisors the manager can already see.
+  ['GET', /^\/reports\/performance-evaluation$/],   // per advisor: cleared amount, P1
+  ['GET', /^\/reports\/pc$/],                       // per advisor: calls, meetings, follow-ups, P1-P3, overdue
+  ['GET', /^\/reports\/dcr$/],                      // per advisor: client registrations
 ];
 
 // Query values that would turn a read into a download or export are refused too.
@@ -103,7 +108,7 @@ export class WorksAppClient {
     if (!ok) throw new NotAllowedError('That is not something I can do from Claude yet. You can do it in WorksApp. Nothing was changed.');
   }
 
-  async _raw(method, path, { query, body, html = false, inertia = null } = {}) {
+  async _raw(method, path, { query, body, html = false, inertia = null, timeoutMs = 15_000 } = {}) {
     this._checkAllowed(method, path);
     if (query && Object.entries(query).some(([k, v]) => DENIED_QUERY.test(k) || DENIED_QUERY_VALUE.test(String(v)))) {
       throw new NotAllowedError('That is not available in Claude, for anyone: exports and downloads stay in WorksApp. Nothing was changed.');
@@ -118,7 +123,7 @@ export class WorksAppClient {
       ...(html ? {} : { 'X-Requested-With': 'XMLHttpRequest' }),
       Origin: this.baseUrl,
       Referer: this.baseUrl + '/',
-      'User-Agent': 'WorksApp-Claude-Gateway/0.7',
+      'User-Agent': 'WorksApp-Claude-Gateway/0.9',
     };
     if (inertia) {
       // Inertia "partial reload": WorksApp sends only the named props as JSON, not the whole page.
@@ -140,7 +145,7 @@ export class WorksAppClient {
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: 'manual',
-      signal: AbortSignal.timeout(15_000), // never hang a Claude request on a slow WorksApp
+      signal: AbortSignal.timeout(Math.min(timeoutMs, 60_000)), // never hang a Claude request on a slow WorksApp
     });
     this._storeCookies(res);
     return res;
@@ -222,15 +227,15 @@ export class WorksAppClient {
   // Props of one WorksApp page. Tries a partial reload first (small JSON with only the props
   // asked for); falls back to reading the full page once when WorksApp's asset version changed.
   // Only the props named in `only` are returned; everything else on the page is dropped here.
-  getProps(path, query, { component, only, ttl }) {
+  getProps(path, query, { component, only, ttl, timeoutMs }) {
     return this._cached(this._key(`props:${component}:${only.join(',')}`, path, query), async () => {
       let page = null;
       if (this.inertiaVersion) {
-        const r = await this.request('GET', path, { query, inertia: { component, only } });
+        const r = await this.request('GET', path, { query, inertia: { component, only }, timeoutMs });
         if (r && !r._inertiaStale && !r._nonJson && r.component === component && r.props) page = r;
       }
       if (!page) {
-        const html = await this.request('GET', path, { query, html: true });
+        const html = await this.request('GET', path, { query, html: true, timeoutMs });
         page = parseInertiaPage(html);
         if (page?.version) this.inertiaVersion = String(page.version);
       }

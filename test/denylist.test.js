@@ -27,7 +27,7 @@ test('the routes the tools use are allowed', () => {
 });
 
 test('anything not on the allowlist is refused', () => {
-  for (const [m, p] of [['GET', '/reports/dcr'], ['POST', '/api/lead/store'], ['GET', '/accessible/users'], ['POST', '/more-deals'], ['GET', '/myday/1']]) {
+  for (const [m, p] of [['GET', '/reports/mm-summary'], ['GET', '/reports/team/dashboard'], ['POST', '/reports/pc'], ['POST', '/api/lead/store'], ['GET', '/accessible/users'], ['POST', '/more-deals'], ['GET', '/myday/1']]) {
     assert.throws(() => c._checkAllowed(m, p), NotAllowedError, `${m} ${p}`);
   }
 });

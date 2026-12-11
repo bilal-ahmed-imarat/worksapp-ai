@@ -31,6 +31,8 @@ export const config = {
   maxRows: num(process.env.MAX_ROWS, 20),
   maxCallsPerMinute: num(process.env.MAX_CALLS_PER_MINUTE, 60),
   maxWritesPerDay: num(process.env.MAX_WRITES_PER_DAY, 30),
+  maxDataRowsPerDay: num(process.env.MAX_DATA_ROWS_PER_DAY, 1000), // v0.9: raw rows for custom dashboards, per employee per day
+  maxDataRowsPerCall: 200,
   enableCreateTask: String(process.env.ENABLE_CREATE_TASK).toLowerCase() !== 'false', // payload confirmed on UAT 2026-12-11
   auditDir: path.resolve(projectRoot, process.env.AUDIT_DIR || 'logs'),
 };

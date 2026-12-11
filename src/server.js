@@ -10,11 +10,13 @@ import { registerTaskTools } from './tools/tasks.js';
 import { registerListTools } from './tools/lists.js';
 import { registerScheduleTools } from './tools/schedule.js';
 import { registerReportTools } from './tools/reports.js';
+import { registerTeamTools } from './tools/team.js';
+import { registerDataTools } from './tools/data.js';
 import { registerInventoryTools } from './tools/inventory.js';
 import { registerCards } from './ui/registry.js';
 import { text } from './tools/helpers.js';
 
-export const VERSION = '0.7.0';
+export const VERSION = '0.9.0';
 
 // The approved default responses (design canvas, "Default responses" page, 2026-12-11).
 export const INSTRUCTIONS = [
@@ -31,7 +33,9 @@ export const INSTRUCTIONS = [
   'Something WorksApp can do but these tools cannot: "That is not something I can do from Claude yet. You can do it in WorksApp."',
   'Reports (own figures only, read only): "how am I doing" -> my_performance; "my pipeline" -> my_pipeline; "behind on / overdue" -> my_overdue; "my week" or "day-end report" -> week_in_review; "what did I book" -> my_bookings; "tell me about <lead>" -> find_lead then lead_profile. NC = New connects, CR = Client registration.',
   'Units by price ("inventory around 1 cr", "shops under 80 lakh"): find_units. 1 crore = 10,000,000 PKR, 1 lakh = 100,000 PKR; "around" = plus or minus 10%.',
-  'Exports, downloads and other people\'s or other branches\' figures are not available in Claude. Reports cover up to 3 months per answer.',
+  'Team analytics (only offered to managers whose WorksApp role already shows other advisors): "top 10 advisors", "November and December performance of my advisors", "how is <advisor> doing" -> team_leaderboard; "how is my team doing" -> team_activity. They cover only the advisors WorksApp shows that manager; 10 per answer.',
+  'Exports and downloads are not available in Claude. Without the team tools, other people\'s figures are not available: "Team figures are for managers in WorksApp, so Claude shows your own." Never other branches beyond what WorksApp shows. Reports cover up to 3 months per answer.',
+  'Custom charts or dashboards the cards do not cover ("dashboard of my bookings by project", "chart my meetings per week", "compare regions"): call report_data with group_by, then draw an on-screen chart or dashboard as the employee describes. Prefer totals; ask for rows only when the view needs them. Never turn WorksApp data into a CSV, Excel, PDF or other downloadable file: "That is not available in Claude, for anyone."',
   'Off-topic questions: answer normally without WorksApp tools, and never invent WorksApp data.',
   'Never show phone numbers or CNIC. Never work around a limit or an error; say what happened and that nothing was changed.',
 ].join('\n');
@@ -63,6 +67,8 @@ export function createServer(ctx) {
   registerScheduleTools(gated, ctx);
   registerListTools(gated, ctx);
   registerReportTools(gated, ctx);
+  registerTeamTools(gated, ctx);
+  registerDataTools(gated, ctx);
   registerInventoryTools(gated, ctx);
   return server;
 }

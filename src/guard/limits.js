@@ -37,3 +37,15 @@ export function capRows(rows) {
   const list = Array.isArray(rows) ? rows : [];
   return { rows: list.slice(0, config.maxRows), truncated: list.length > config.maxRows, total: list.length };
 }
+
+// Raw rows handed to Claude for custom dashboards (v0.9): a daily cap per employee, so rows
+// can't be paged out in bulk. Totals and groups don't count against it.
+const rowsUsed = new Map(); // userKey -> { day, count }
+export function takeRows(userKey, wanted) {
+  const day = new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
+  const entry = rowsUsed.get(userKey);
+  const used = entry && entry.day === day ? entry.count : 0;
+  const grant = Math.max(0, Math.min(wanted, config.maxDataRowsPerDay - used));
+  rowsUsed.set(userKey, { day, count: used + grant });
+  return { grant, left: config.maxDataRowsPerDay - used - grant, limit: config.maxDataRowsPerDay };
+}

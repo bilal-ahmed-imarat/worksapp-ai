@@ -30,6 +30,11 @@ export const TOOL_GATES = {
   week_in_review: ['my.tasks'],
   my_bookings: ['reports.advisor_client_calls'],
   lead_profile: ['myday.more-data'],
+  // v0.8 team analytics: only roles that already see other advisors' reports in WorksApp
+  team_leaderboard: ['reports.performance_evaluation'],
+  team_activity: ['reports.pc'],
+  // v0.9 data for custom dashboards: offered when the role has ANY of the dataset reports; each dataset is checked again inside
+  report_data: { any: ['reports.advisor_client_calls', 'my.tasks', 'more_deals', 'reports.performance_evaluation', 'reports.pc', 'reports.dcr'] },
 };
 
 const ACCESS_PAGE = '/myday';
@@ -92,6 +97,7 @@ export function canUse(access, tool) {
   const need = TOOL_GATES[tool];
   if (!need || !access) return false; // fail closed
   const have = new Set(access.permissions || []);
+  if (need.any) return need.any.some((p) => have.has(p));
   return need.every((p) => have.has(p));
 }
 

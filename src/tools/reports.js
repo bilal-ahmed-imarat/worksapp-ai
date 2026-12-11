@@ -26,7 +26,7 @@ export function pkr(v) {
   return Math.round(v).toLocaleString('en-US');
 }
 const daysBetween = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
-function checkRange(from, to) {
+export function checkRange(from, to) {
   if (to < from) throw new UserError('The last day must be on or after the first day.');
   if (daysBetween(from, to) > MAX_RANGE_DAYS) throw new UserError('Reports cover up to 3 months at a time. Please pick a shorter range.');
 }
@@ -36,7 +36,7 @@ const t12 = (t) => { if (!t) return ''; const [h, m] = t.split(':').map(Number);
 const cap = (v) => (v ? String(v).charAt(0).toUpperCase() + String(v).slice(1) : v);
 const monthStart = (iso) => `${iso.slice(0, 8)}01`;
 // Monday of the week that holds iso.
-function weekStart(iso) {
+export function weekStart(iso) {
   const d = new Date(`${iso}T00:00:00Z`);
   return addDays(iso, -((d.getUTCDay() + 6) % 7));
 }
@@ -50,7 +50,7 @@ function register(server, ctx, name, cfg, handler) {
 }
 
 // Reads several pages of a WorksApp "more" list (offset/limit), capped.
-async function scanList(ctx, path, query, { pageSize = 100, maxPages = 3 } = {}) {
+export async function scanList(ctx, path, query, { pageSize = 100, maxPages = 3 } = {}) {
   const out = [];
   for (let p = 0; p < maxPages; p++) {
     const data = await ctx.worksapp.get(path, { ...query, offset: p * pageSize, limit: pageSize });

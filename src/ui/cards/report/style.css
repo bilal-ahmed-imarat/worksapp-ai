@@ -41,8 +41,22 @@
 .ico::after { content: ""; position: absolute; inset: 11px 9px; border: 2px solid #fff; border-radius: 3px; border-right-width: 9px; }
 .list .li { display: flex; gap: 10px; align-items: flex-start; } .list .li i { flex: none; margin-top: 6px; width: 8px; height: 8px; border-radius: 3px; background: var(--wa-action); }
 .box.grad { background: var(--wa-grad); color: #fff; }
+/* v0.8 leaderboard */
+.sec.leaders { gap: 0; }
+.lead-legend { padding: 2px 0 6px; text-transform: none; } .lead-legend i.was { background: #B9C4C0; } .lead-legend i.now { background: linear-gradient(90deg, #13805F, #3FD0AE); }
+.lrow { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+.medal { flex: none; width: 32px; height: 32px; border-radius: 999px; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 14px; background: var(--bg2); color: var(--fg2); }
+.medal.m1 { background: linear-gradient(135deg, #FFD84D, #FFB547); color: #3A2A00; } .medal.m2 { background: linear-gradient(135deg, #E3E8E6, #B9C4C0); color: #26312D; } .medal.m3 { background: linear-gradient(135deg, #F2B48A, #C9814F); color: #3A2A00; }
+.lrow .who { flex: none; width: 34%; min-width: 0; } .lrow .nm { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.mv { font-size: 11.5px; font-weight: 800; } .mv.up { color: var(--ok); } .mv.down { color: var(--hot); } .mv.new { background: var(--wait-bg); color: var(--wait); border-radius: 999px; padding: 1px 7px; }
+.lbars { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 40px; } .track.thin { height: 7px; } .fill.was { background: #B9C4C0; }
+.lval { flex: none; width: 118px; text-align: right; } .lval .amt { font-weight: 800; font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dl { font-size: 11.5px; font-weight: 700; color: var(--fg2); white-space: nowrap; } .dl.up { color: var(--ok); } .dl.down { color: var(--hot); }
 @media (max-width: 480px) {
+  .lrow .who { width: 42%; } .lbars { display: none; } .lval { width: auto; }
   .kpis, .tiles.t4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bar-l { width: 84px; } .bar-v { width: 92px; } .fun .pill { width: 96px; }
   .row .rt .pill { display: none; }
 }
+.lbars .track { flex: none; width: 100%; }
+.lrow .nm { font-weight: 800; font-size: 15px; } .lrow .mt { font-size: 12.5px; color: var(--fg2); }
