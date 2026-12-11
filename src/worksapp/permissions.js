@@ -22,6 +22,14 @@ export const TOOL_GATES = {
   search_inventory: ['capstone.inventories'],
   list_projects: ['active-projects'],
   list_my_rebates: ['rebates.more-data'],
+  // v0.7 reports and inventory (read only, own data)
+  my_performance: ['dashboard'],
+  find_units: ['capstone.construction-wise-projects', 'capstone.combined-inventory-categories', 'capstone.combined-inventories'],
+  my_pipeline: ['more_deals'],
+  my_overdue: ['myday.more-data'],
+  week_in_review: ['my.tasks'],
+  my_bookings: ['reports.advisor_client_calls'],
+  lead_profile: ['myday.more-data'],
 };
 
 const ACCESS_PAGE = '/myday';
@@ -71,7 +79,9 @@ export function parseMyDayPage(html) {
 
 export async function fetchAccess(worksapp) {
   const html = await worksapp.getHtml(ACCESS_PAGE, { filter: 'today' }, { fresh: true });
-  return { ...parseAccess(html), at: Date.now() };
+  const page = readPage(html);
+  if (page?.version) worksapp.inertiaVersion = String(page.version); // lets report pages load as small partial JSON
+  return { ...parseAccess(null, page), at: Date.now() };
 }
 
 export async function fetchMyDayPage(worksapp, opts) {

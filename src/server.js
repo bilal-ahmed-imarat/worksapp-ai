@@ -9,10 +9,12 @@ import { registerMyDayTools } from './tools/myday.js';
 import { registerTaskTools } from './tools/tasks.js';
 import { registerListTools } from './tools/lists.js';
 import { registerScheduleTools } from './tools/schedule.js';
+import { registerReportTools } from './tools/reports.js';
+import { registerInventoryTools } from './tools/inventory.js';
 import { registerCards } from './ui/registry.js';
 import { text } from './tools/helpers.js';
 
-export const VERSION = '0.6.0';
+export const VERSION = '0.7.0';
 
 // The approved default responses (design canvas, "Default responses" page, 2026-12-11).
 export const INSTRUCTIONS = [
@@ -27,6 +29,9 @@ export const INSTRUCTIONS = [
   'Requests for many records at once ("mark all overdue done"): "I can change one record at a time, after your yes. Which one first?"',
   'Bulk changes, exports, imports, deletes and transfers are not available, for any role: "That is not available in Claude, for anyone. Nothing was changed." and offer a safe next step.',
   'Something WorksApp can do but these tools cannot: "That is not something I can do from Claude yet. You can do it in WorksApp."',
+  'Reports (own figures only, read only): "how am I doing" -> my_performance; "my pipeline" -> my_pipeline; "behind on / overdue" -> my_overdue; "my week" or "day-end report" -> week_in_review; "what did I book" -> my_bookings; "tell me about <lead>" -> find_lead then lead_profile. NC = New connects, CR = Client registration.',
+  'Units by price ("inventory around 1 cr", "shops under 80 lakh"): find_units. 1 crore = 10,000,000 PKR, 1 lakh = 100,000 PKR; "around" = plus or minus 10%.',
+  'Exports, downloads and other people\'s or other branches\' figures are not available in Claude. Reports cover up to 3 months per answer.',
   'Off-topic questions: answer normally without WorksApp tools, and never invent WorksApp data.',
   'Never show phone numbers or CNIC. Never work around a limit or an error; say what happened and that nothing was changed.',
 ].join('\n');
@@ -57,6 +62,8 @@ export function createServer(ctx) {
   registerTaskTools(gated, ctx);
   registerScheduleTools(gated, ctx);
   registerListTools(gated, ctx);
+  registerReportTools(gated, ctx);
+  registerInventoryTools(gated, ctx);
   return server;
 }
 

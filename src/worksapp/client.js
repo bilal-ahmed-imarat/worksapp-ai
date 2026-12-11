@@ -23,7 +23,19 @@ const ALLOWED_ROUTES = [
   ['GET', /^\/capstone\/inventories$/],            // inventory search (12 per page)
   ['GET', /^\/active\/projects\/list$/],           // active projects
   ['GET', /^\/rebates-data\/more$/],               // own rebates (paged)
+  // v0.7 reports (read only; only a few safe fields are kept from each, see src/tools/reports.js)
+  ['GET', /^\/dashboard$/],                         // own KPIs (meetings, new connects, client registration) + sales target achieved
+  ['GET', /^\/rebates$/],                           // own rebate totals by status
+  ['GET', /^\/reports\/advisor-client-calls$/],     // own booked clients (project, product, amount); phone/CNIC dropped
+  // v0.7 inventory: the same project -> category -> unit path Advisors use in WorksApp
+  ['GET', /^\/capstone\/construction-wise\/projects$/],
+  ['GET', /^\/capstone\/construction-wise\/combined-inventory-categories$/],
+  ['GET', /^\/capstone\/construction-wise\/combined-inventories$/],
 ];
+
+// Query values that would turn a read into a download or export are refused too.
+const DENIED_QUERY = /export|download|csv|xlsx|pdf|print/i;          // in a query key
+const DENIED_QUERY_VALUE = /^(export|download|csv|xlsx|excel|pdf|print)$/i; // as a whole query value
 
 // HARD DENYLIST (Jadoon, 2026-12-11): the gateway never does bulk activity, whatever the
 // employee's WorksApp role allows. Checked BEFORE the allowlist, so a future allowlist
@@ -37,7 +49,7 @@ const DENIED_PATTERNS = [
 ];
 
 const CACHE_TTL_MS = Number(process.env.READ_CACHE_SEC ?? 30) * 1000;
-const CACHE_MAX = 40;
+const CACHE_MAX = 150; // per employee; inventory alone can be ~45 entries
 
 export class NotAllowedError extends Error {}
 export class SessionExpiredError extends Error {
@@ -91,8 +103,11 @@ export class WorksAppClient {
     if (!ok) throw new NotAllowedError('That is not something I can do from Claude yet. You can do it in WorksApp. Nothing was changed.');
   }
 
-  async _raw(method, path, { query, body, html = false } = {}) {
+  async _raw(method, path, { query, body, html = false, inertia = null } = {}) {
     this._checkAllowed(method, path);
+    if (query && Object.entries(query).some(([k, v]) => DENIED_QUERY.test(k) || DENIED_QUERY_VALUE.test(String(v)))) {
+      throw new NotAllowedError('That is not available in Claude, for anyone: exports and downloads stay in WorksApp. Nothing was changed.');
+    }
     if (body && Object.values(body).some((v) => Array.isArray(v) && v.length > 1)) {
       throw new NotAllowedError('Only one record can be changed at a time through Claude, after a yes. Nothing was changed.');
     }
@@ -103,8 +118,17 @@ export class WorksAppClient {
       ...(html ? {} : { 'X-Requested-With': 'XMLHttpRequest' }),
       Origin: this.baseUrl,
       Referer: this.baseUrl + '/',
-      'User-Agent': 'WorksApp-Claude-Gateway/0.6',
+      'User-Agent': 'WorksApp-Claude-Gateway/0.7',
     };
+    if (inertia) {
+      // Inertia "partial reload": WorksApp sends only the named props as JSON, not the whole page.
+      headers.Accept = 'text/html, application/xhtml+xml';
+      headers['X-Requested-With'] = 'XMLHttpRequest';
+      headers['X-Inertia'] = 'true';
+      headers['X-Inertia-Version'] = this.inertiaVersion || '';
+      headers['X-Inertia-Partial-Component'] = inertia.component;
+      headers['X-Inertia-Partial-Data'] = inertia.only.join(',');
+    }
     const cookie = this._cookieHeader();
     if (cookie) headers.Cookie = cookie;
     if (method !== 'GET') {
@@ -148,6 +172,7 @@ export class WorksAppClient {
       res = await this._raw(method, path, opts);
       if (this._sessionExpired(res)) throw new SessionExpiredError();
     }
+    if (opts.inertia && res.status === 409) return { _inertiaStale: true };
     if (res.status === 403) throw new WorksAppError('WorksApp says this account is not allowed to do that', 403);
     if (res.status === 404) throw new WorksAppError('Not found in WorksApp', 404);
     if (res.status === 422) {
@@ -171,11 +196,11 @@ export class WorksAppClient {
   }
 
   // Reads go through the cache; identical reads that arrive together share one WorksApp call.
-  _cached(key, load) {
+  _cached(key, load, ttl = CACHE_TTL_MS) {
     const hit = this.cache.get(key);
-    if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value;
+    if (hit && Date.now() - hit.at < hit.ttl) return hit.value;
     const value = load();
-    this.cache.set(key, { at: Date.now(), value });
+    this.cache.set(key, { at: Date.now(), ttl, value });
     value.catch(() => this.cache.delete(key));
     if (this.cache.size > CACHE_MAX) this.cache.delete(this.cache.keys().next().value); // oldest first
     return value;
@@ -186,16 +211,48 @@ export class WorksAppClient {
   }
   clearCache() { this.cache.clear(); }
 
-  get(path, query, { fresh = false } = {}) {
+  get(path, query, { fresh = false, ttl } = {}) {
     if (fresh) this.cache.delete(this._key('json', path, query));
-    return this._cached(this._key('json', path, query), () => this.request('GET', path, { query }));
+    return this._cached(this._key('json', path, query), () => this.request('GET', path, { query }), ttl);
   }
   getHtml(path, query, { fresh = false } = {}) {
     if (fresh) this.cache.delete(this._key('html', path, query));
     return this._cached(this._key('html', path, query), () => this.request('GET', path, { query, html: true }));
   }
+  // Props of one WorksApp page. Tries a partial reload first (small JSON with only the props
+  // asked for); falls back to reading the full page once when WorksApp's asset version changed.
+  // Only the props named in `only` are returned; everything else on the page is dropped here.
+  getProps(path, query, { component, only, ttl }) {
+    return this._cached(this._key(`props:${component}:${only.join(',')}`, path, query), async () => {
+      let page = null;
+      if (this.inertiaVersion) {
+        const r = await this.request('GET', path, { query, inertia: { component, only } });
+        if (r && !r._inertiaStale && !r._nonJson && r.component === component && r.props) page = r;
+      }
+      if (!page) {
+        const html = await this.request('GET', path, { query, html: true });
+        page = parseInertiaPage(html);
+        if (page?.version) this.inertiaVersion = String(page.version);
+      }
+      if (!page || page.component !== component) throw new WorksAppError('WorksApp did not return the expected page', 502);
+      return Object.fromEntries(only.map((k) => [k, page.props?.[k]]));
+    }, ttl);
+  }
+
   async post(path, body) {
     this.clearCache();
     try { return await this.request('POST', path, { body }); } finally { this.clearCache(); }
   }
+}
+
+// Reads the Inertia page object from a full WorksApp HTML page (data-page="...").
+const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+export function parseInertiaPage(html) {
+  const m = String(html || '').match(/data-page="([^"]*)"/);
+  if (!m) return null;
+  const json = m[1].replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, e) => {
+    if (e[0] === '#') { const c = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return Number.isFinite(c) ? String.fromCodePoint(c) : all; }
+    return ENT[e.toLowerCase()] ?? all;
+  });
+  try { return JSON.parse(json); } catch { return null; }
 }

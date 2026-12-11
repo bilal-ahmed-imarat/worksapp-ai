@@ -11,5 +11,7 @@
 .pop { animation: pop .5s cubic-bezier(.2,.8,.2,1) both; }
 .burst { position: absolute; left: 50%; top: 50%; pointer-events: none; }
 .burst b { position: absolute; width: 9px; height: 9px; border-radius: 2px; animation: burst 1s ease-out both; }
+@keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.grow { transform-origin: left; animation: grow 1s cubic-bezier(.2,.8,.2,1) both; }
 .blink { animation: blink 1.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

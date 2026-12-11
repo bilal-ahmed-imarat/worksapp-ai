@@ -1,6 +1,6 @@
 {
   "name": "worksapp-gateway",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "MCP gateway that lets employees use WorksApp from Claude with guardrails. Standalone: no changes to the WorksApp Laravel app.",
   "private": true,
   "type": "module",

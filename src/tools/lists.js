@@ -3,7 +3,10 @@
 // returned (own records; managers also see their team). Small pages only: no exports.
 import { z } from 'zod';
 import { guarded } from './helpers.js';
+import { canUse } from '../worksapp/permissions.js';
 import { config } from '../config.js';
+import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
+import { cardUri } from '../ui/registry.js';
 import { compactRecord, compactUnit, compactRebate, countBy, clean, todayPk } from './format.js';
 
 const MAX_OFFSET = config.maxRows * 10; // paging stops here: Claude is for working records, not for copying lists
@@ -102,7 +105,11 @@ export function registerListTools(server, ctx) {
     'list_projects',
     {
       title: 'Active projects',
-      description: 'List the active WorksApp projects (name, code, id). Use the id with search_inventory.',
+      // Only point to the inventory tool when this employee can actually use it.
+      description: 'List the active WorksApp projects (name, code, id).' +
+        (canUse(ctx.access, 'search_inventory') ? ' Use the id with search_inventory.' : '') +
+        (canUse(ctx.access, 'find_units') ? ' To find available units by budget, use find_units (it takes a project name).' : '') +
+        (!canUse(ctx.access, 'search_inventory') && !canUse(ctx.access, 'find_units') ? ' Unit search is not available for this role in Claude: say "That is not something I can do from Claude yet. You can do it in WorksApp."' : ''),
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -149,27 +156,52 @@ export function registerListTools(server, ctx) {
     }),
   );
 
-  server.registerTool(
-    'list_my_rebates',
-    {
-      title: 'My rebates',
-      description: "List the employee's own rebate requests with amount, category and status.",
-      inputSchema: {
-        status: z.string().trim().max(30).optional().describe('Only this status, e.g. inProgress, approved, rejected'),
-        page: z.number().int().min(1).max(10).default(1),
-      },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+  const rebateCfg = {
+    title: 'My rebates',
+    description: "The employee's own rebate requests: totals by status (pending, in progress, paid, rejected) and the latest requests with amount and category.",
+    inputSchema: {
+      status: z.string().trim().max(30).optional().describe('Only this status, e.g. inProgress, approved, rejected'),
+      page: z.number().int().min(1).max(10).default(1),
     },
-    guarded(ctx, 'list_my_rebates', 'read', async ({ status, page }) => {
-      const data = await ctx.worksapp.get('/rebates-data/more', { page });
-      const all = (Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : []).slice(0, config.maxRows);
-      const items = all
-        .filter((r) => !status || String(r.status || '').toLowerCase().replace(/[\s_]/g, '') === status.toLowerCase().replace(/[\s_]/g, ''))
-        .map(compactRebate).map(clean);
-      const byStatus = countBy(items, 'status');
-      const summary = `${items.length} rebate(s)` +
-        (items.length ? `: ${Object.entries(byStatus).map(([k, v]) => `${v} ${k}`).join(', ')}` : '') + '.';
-      return { result: { summary, as_of: todayPk(), items }, recordIds: items.map((i) => i.id), rows: items.length };
-    }),
-  );
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  };
+  const rebateHandler = guarded(ctx, 'list_my_rebates', 'read', async ({ status, page }) => {
+    const perms = new Set(ctx.access?.permissions || []);
+    let totals = null;
+    if (perms.has('rebates.index') && page === 1) {
+      const props = await ctx.worksapp.getProps('/rebates', null, { component: 'RebateDashboard/index', only: ['rebateDashboard'], ttl: 5 * 60_000 }).catch(() => null);
+      const d = props?.rebateDashboard;
+      if (d && typeof d === 'object') {
+        const k = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+        totals = { total: k(d.total_rebate), pending: k(d.pending_rebate), in_progress: k(d.inprogress_rebate), paid: k(d.paid_rebate), rejected: k(d.rejected_rebate) };
+      }
+    }
+    const data = await ctx.worksapp.get('/rebates-data/more', { page });
+    const all = (Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : []).slice(0, config.maxRows);
+    const items = all
+      .filter((r) => !status || String(r.status || '').toLowerCase().replace(/[\s_]/g, '') === status.toLowerCase().replace(/[\s_]/g, ''))
+      .map(compactRebate).map(clean);
+    const byStatus = countBy(items, 'status');
+    const summary = (totals ? `${totals.total} rebate request(s): ${totals.pending} pending, ${totals.in_progress} in progress, ${totals.paid} paid, ${totals.rejected} rejected. ` : '') +
+      `${items.length} shown` + (items.length ? ` (${Object.entries(byStatus).map(([k, v]) => `${v} ${k}`).join(', ')})` : '') + '.';
+    const seg = totals ? [['Paid', totals.paid, 'ok'], ['In progress', totals.in_progress, 'info'], ['Pending', totals.pending, 'wait'], ['Rejected', totals.rejected, 'hot']] : [];
+    return {
+      result: clean({ summary, totals: totals || undefined, as_of: todayPk(), items }),
+      structured: {
+        card: 'report', kind: 'rebates', title: 'My rebates', sub: 'Rebate requests', hero: totals ? totals.total : items.length, hero_label: 'requests',
+        tiles: totals ? [{ value: totals.paid, label: 'paid', kind: 'ok' }, { value: totals.in_progress, label: 'in progress', kind: 'info' }, { value: totals.pending, label: 'pending', kind: totals.pending ? 'wait' : '' }] : [],
+        sections: [
+          ...(totals && totals.total ? [{ type: 'stack', label: `${totals.total} rebate requests`, items: seg.filter(([, v]) => v).map(([l, v, kind]) => ({ label: `${l} ${v}`, pct: Math.round((v / totals.total) * 100), kind })) }] : []),
+          items.length ? { type: 'rows', label: 'Latest', items: items.slice(0, 5).map((i) => ({ name: i.name, meta: [i.category, i.created].filter(Boolean).join(' · '), right: i.amount ? `PKR ${Number(i.amount).toLocaleString('en-US')}` : '', pill: i.status, pillKind: /paid|approved/i.test(i.status || '') ? 'ok' : /reject/i.test(i.status || '') ? 'hot' : /progress/i.test(i.status || '') ? 'info' : 'wait' })) }
+            : { type: 'box', kind: 'soft', text: 'No rebate requests yet.' },
+          { type: 'box', kind: 'soft', text: 'Read only: rebates are requested and approved in WorksApp.' },
+        ],
+        buttons: totals?.pending ? [{ label: `Show pending (${totals.pending})`, message: 'Show my pending rebates.', primary: true }] : [],
+      },
+      recordIds: items.map((i) => i.id), rows: items.length,
+    };
+  });
+  const rebateUri = cardUri('report');
+  if (rebateUri) registerAppTool(server, 'list_my_rebates', { ...rebateCfg, _meta: { ui: { resourceUri: rebateUri } } }, rebateHandler);
+  else server.registerTool('list_my_rebates', rebateCfg, rebateHandler);
 }
