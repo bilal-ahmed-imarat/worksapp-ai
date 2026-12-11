@@ -31,7 +31,7 @@ export const config = {
   maxRows: num(process.env.MAX_ROWS, 20),
   maxCallsPerMinute: num(process.env.MAX_CALLS_PER_MINUTE, 60),
   maxWritesPerDay: num(process.env.MAX_WRITES_PER_DAY, 30),
-  enableCreateTask: String(process.env.ENABLE_CREATE_TASK).toLowerCase() === 'true',
+  enableCreateTask: String(process.env.ENABLE_CREATE_TASK).toLowerCase() !== 'false', // payload confirmed on UAT 2026-12-11
   auditDir: path.resolve(projectRoot, process.env.AUDIT_DIR || 'logs'),
 };
 

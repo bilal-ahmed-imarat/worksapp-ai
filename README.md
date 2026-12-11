@@ -20,7 +20,7 @@ names only; nothing else from that page is kept). Ask Claude "what can I do here
 | `find_lead` | Find a lead in your own list by name or Lead ID (max 10) | `myday.more-data` | No |
 | `list_my_tasks` | Diary tasks for a day or a date range (max 31 days) | `tasks.diary` | No |
 | `complete_task` | Mark one task done, after a preview + confirmation | `tasks.complete` | Yes |
-| `create_task` | Create one task, after a preview + confirmation. **Off by default**, see below | `tasks.store` | Yes |
+| `create_task` | Schedule one meeting or call for one of your own leads, after a preview + your yes. Shows the follow-up card. Turn off with `ENABLE_CREATE_TASK=false` | `tasks.store` | Yes |
 | `list_my_deals` | Your deals with step and status, filter by step or name | `more_deals` | No |
 | `list_my_clients` | Your clients with step and next action | `more_clients` | No |
 | `list_my_leads` | Your leads with next action and time | `more_leads` | No |
@@ -173,14 +173,14 @@ Notes:
 - Every sign-in (including failed ones) and every tool call is in `logs/audit-*.jsonl`.
 - 5 failed sign-ins from one IP or for one email locks sign-in for 15 minutes.
 
-## 5. Turning on create_task
+## 5. create_task (new follow-up)
 
-Its request format is not confirmed yet. In the WorksApp web app on UAT:
-
-1. Open DevTools (F12) > **Network**, create one task normally.
-2. Click the `store` request, copy its **Payload**.
-3. Update `buildTaskPayload()` in `src/tools/tasks.js` to send the same field names.
-4. Set `ENABLE_CREATE_TASK=true` in `.env` and restart.
+On by default since 0.5.0. The request format was checked on UAT on 11 Dec 2026: the gateway
+sends the same body as the WorksApp diary form (`type`, `desc`, `start_date`, `end_date`,
+`start_time`/`end_time` as UTC times, `lead_id`, `done`). Rules: one task per request, only for a
+lead in the employee's own WorksApp list, at most 90 days ahead, a preview first and the user's
+yes in chat before it saves, and at most 30 changes a day. To switch it off, set
+`ENABLE_CREATE_TASK=false` in `.env` and restart.
 
 ## Files
 

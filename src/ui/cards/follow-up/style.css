@@ -1,0 +1,15 @@
+.fu-title { font-size: 24px; font-weight: 800; margin-top: 6px; line-height: 1.15; position: relative; z-index: 1; }
+.fu-sub { margin-top: 6px; font-size: 13px; opacity: .9; position: relative; z-index: 1; }
+.grid { display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; padding: 16px 18px 6px; }
+.grid dt { color: var(--fg2); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; padding-top: 2px; }
+.grid dd { margin: 0; font-weight: 600; }
+.grid dd.note { font-weight: 500; white-space: pre-wrap; }
+.status { display: flex; align-items: center; gap: 10px; padding: 12px 18px 16px; }
+.badge { display: inline-flex; align-items: center; gap: 8px; border-radius: 999px; padding: 6px 12px; font-weight: 700; font-size: 13px; }
+.badge.wait { background: color-mix(in srgb, var(--wa-bf) 18%, transparent); color: var(--wa-bf); }
+.badge.ok { background: color-mix(in srgb, var(--wa-kyc) 18%, transparent); color: var(--wa-p3); }
+[data-theme="dark"] .badge.ok { color: var(--wa-kyc); }
+.check { width: 22px; height: 22px; border-radius: 50%; background: var(--wa-kyc); color: #fff; display: inline-grid; place-items: center; font-size: 14px; animation: pop .45s cubic-bezier(.2,.8,.2,1) both; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: blink 1.2s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .check, .dot { animation: none !important; } }

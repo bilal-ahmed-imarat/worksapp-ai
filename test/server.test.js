@@ -23,10 +23,18 @@ function fakeWorksApp() {
     calls,
     async get(path, query) {
       calls.push([path, query]);
-      if (path === '/myday/more') return MYDAY.slice(query.offset, query.offset + query.limit);
+      if (path === '/myday/more') {
+        const list = query.search ? MYDAY.filter((r) => r.lead_id === String(query.search)) : MYDAY;
+        return list.slice(query.offset, query.offset + query.limit);
+      }
       if (path === '/more-deals') return DEALS.slice(query.offset, query.offset + query.limit);
       if (path === '/active/projects/list') return [{ id: '16', name: 'BAVYLON DHA Multan', project_code: 'BAV-DHA', monthly_payment: '[]' }];
       if (path === '/capstone/inventories') return { data: [{ unique_code: 'A-1', project_name: 'P', project_id: '69', inventory_type: 'Office', bed_type: '2B', total_sq_ft: '900' }, { unique_code: 'A-2', inventory_type: 'Hotel' }], meta: { last_page: 3 } };
+      throw new Error(`unexpected ${path}`);
+    },
+    async post(path, body) {
+      calls.push([path, body]);
+      if (path === '/tasks/store') return { success: true, message: 'Task Added!', id: 2548999 };
       throw new Error(`unexpected ${path}`);
     },
   };
@@ -49,7 +57,7 @@ test('an advisor sees only the tools their WorksApp role allows', async () => {
   assert.ok(names.includes('get_my_day'));
   assert.ok(names.includes('list_my_deals'));
   assert.ok(!names.includes('search_inventory'), 'advisors do not have capstone.inventories on UAT');
-  assert.ok(!names.includes('create_task'), 'create_task stays off until its payload is confirmed');
+  assert.ok(names.includes('create_task'));
   const access = await client.callTool({ name: 'my_access', arguments: {} });
   assert.match(access.content[0].text, /"role":"Advisor"/);
 });
@@ -99,4 +107,35 @@ test('search_inventory works for roles that have it, filters type on our side', 
   assert.equal(out.units.length, 1);
   assert.equal(out.units[0].size_sqft, 900);
   assert.match(out.summary, /page 1 of 3/);
+});
+
+test('create_task: preview first, saves only with the code, only for own leads', async () => {
+  const { client, worksapp } = await connect(ADVISOR);
+  const tomorrow = new Date(Date.now() + 5 * 3600_000 + 86_400_000).toISOString().slice(0, 10);
+  const args = { lead_id: 10, type: 'meeting', date: tomorrow, time: '11:00', note: 'Discuss booking form' };
+
+  const prev = await client.callTool({ name: 'create_task', arguments: args });
+  const p = JSON.parse(prev.content[0].text);
+  assert.equal(p.status, 'needs_confirmation');
+  assert.equal(p.preview.name, 'Bilal Ahmed');
+  assert.equal(prev.structuredContent.status, 'preview');
+  assert.ok(!worksapp.calls.some(([path]) => path === '/tasks/store'), 'nothing saved at preview');
+
+  const changed = await client.callTool({ name: 'create_task', arguments: { ...args, time: '12:00', confirmation_code: p.confirmation_code } });
+  assert.equal(changed.isError, true, 'code is tied to the exact values');
+
+  const ok = await client.callTool({ name: 'create_task', arguments: { ...args, confirmation_code: p.confirmation_code } });
+  assert.equal(ok.structuredContent.status, 'saved');
+  const [, body] = worksapp.calls.find(([path]) => path === '/tasks/store');
+  assert.deepEqual(body, {
+    type: 'meeting', desc: 'Discuss booking form', start_date: tomorrow, end_date: tomorrow,
+    start_time: `${tomorrow}T06:00:00.000Z`, end_time: `${tomorrow}T06:30:00.000Z`, lead_id: 10, done: false,
+  });
+
+  const notMine = await client.callTool({ name: 'create_task', arguments: { ...args, lead_id: 999 } });
+  assert.equal(notMine.isError, true);
+  assert.match(notMine.content[0].text, /not in your WorksApp list/);
+
+  const past = await client.callTool({ name: 'create_task', arguments: { ...args, date: '2020-01-01' } });
+  assert.equal(past.isError, true);
 });

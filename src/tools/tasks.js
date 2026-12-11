@@ -4,7 +4,9 @@ import { guarded, UserError } from './helpers.js';
 import { capRows, checkWriteQuota } from '../guard/limits.js';
 import { issueCode, verifyCode } from '../guard/confirm.js';
 import { config } from '../config.js';
-import { parseWaDate, todayPk } from './format.js';
+import { parseWaDate, todayPk, compactMyDay } from './format.js';
+import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
+import { cardUri } from '../ui/registry.js';
 
 const today = () => todayPk();
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
@@ -92,57 +94,103 @@ export function registerTaskTools(server, ctx) {
 
   if (!config.enableCreateTask) return;
 
-  server.registerTool(
+  const uri = cardUri('follow-up');
+  const register = (name, cfg, cb) => (uri
+    ? registerAppTool(server, name, { ...cfg, _meta: { ui: { resourceUri: uri } } }, cb)
+    : server.registerTool(name, cfg, cb));
+
+  register(
     'create_task',
     {
-      title: 'Create a task',
+      title: 'New follow-up',
       description:
-        'Create ONE diary task for the employee. Two steps: call without confirmation_code to get a preview and a code, ' +
-        'show it to the user and ask them to confirm, then call again with the same values and the code.',
+        'Schedule ONE follow-up (a meeting or a call) in the employee\'s WorksApp diary, for ONE of their own leads or clients. ' +
+        'Two steps: call without confirmation_code to get a preview and a code, show the preview to the user and ask them to ' +
+        'confirm, then call again with exactly the same values and the code. Times are Pakistan time. ' +
+        'Use find_lead first if you only have a name.',
       inputSchema: {
-        description: z.string().trim().min(3).max(500).describe('What needs to be done'),
-        date: dateSchema.describe('Due date, YYYY-MM-DD'),
-        time: z.string().regex(/^\d{2}:\d{2}$/, 'Use HH:MM (24h)').optional().describe('Due time, HH:MM'),
-        lead_id: z.number().int().positive().optional().describe('Lead ID this task is about, if any'),
-        confirmation_code: z.string().max(40).optional(),
+        lead_id: z.number().int().positive().describe('Lead ID (from My Day, find_lead or the lists)'),
+        type: z.enum(['meeting', 'call']).describe('Meeting or call'),
+        date: dateSchema.describe('Day, YYYY-MM-DD (Pakistan time)'),
+        time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM (24h)').describe('Start time, HH:MM 24h, Pakistan time'),
+        duration_minutes: z.number().int().min(15).max(240).default(30).describe('How long, in minutes (default 30)'),
+        note: z.string().trim().min(3).max(500).describe('What the follow-up is about (saved as the task description)'),
+        confirmation_code: z.string().max(40).optional().describe('Code from the preview step, only after the user confirmed'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     guarded(ctx, 'create_task', 'write', async (args) => {
       const { confirmation_code, ...values } = args;
+      const when = slot(values.date, values.time, values.duration_minutes);
+      const lead = await findOwnLead(ctx, values.lead_id);
+      const preview = {
+        action: values.type === 'call' ? 'Schedule a call' : 'Schedule a meeting',
+        lead_id: lead.lead_id, name: lead.name, step: lead.step,
+        type: values.type, date: values.date, time: values.time, duration_minutes: values.duration_minutes, note: values.note,
+      };
       if (!confirmation_code) {
         return {
           result: {
-            status: 'needs_confirmation',
-            preview: { action: 'Create task', ...values },
+            status: 'needs_confirmation', preview,
             confirmation_code: issueCode(ctx.userKey, 'create_task', args),
-            note: 'Ask the user to confirm. The code expires in 5 minutes.',
+            note: 'Show this to the user and ask them to confirm. The code expires in 5 minutes.',
           },
+          structured: { card: 'follow-up', status: 'preview', ...preview, end_time: when.endLabel },
+          recordIds: [lead.lead_id],
         };
       }
       const check = verifyCode(ctx.userKey, 'create_task', args, confirmation_code);
       if (check !== 'ok') throw new UserError(`Confirmation code is ${check}. Call again without a code to get a new preview.`);
       const commit = checkWriteQuota(ctx.userKey);
-      const saved = await ctx.worksapp.post('/tasks/store', buildTaskPayload(values));
+      const saved = await ctx.worksapp.post('/tasks/store', buildTaskPayload(values, when));
+      if (saved && saved.success === false) throw new UserError(`WorksApp did not save it: ${saved.message || 'unknown reason'}`);
       commit();
-      return { result: { status: 'created', task: values, worksapp_reply: summarize(saved) }, rows: 1 };
+      return {
+        result: { status: 'created', task: preview, worksapp_task_id: saved?.id, message: 'Saved to WorksApp. It now shows on My Day for that lead.' },
+        structured: { card: 'follow-up', status: 'saved', ...preview, end_time: when.endLabel, task_id: saved?.id },
+        recordIds: [lead.lead_id, saved?.id].filter(Boolean),
+        rows: 1,
+      };
     }),
   );
 }
 
-// ⚠ TO CONFIRM ON UAT before setting ENABLE_CREATE_TASK=true:
-// create one task in the WorksApp web app with browser DevTools open (Network tab),
-// copy the JSON body of the POST /tasks/store request, and adjust the field names here.
-function buildTaskPayload({ description, date, time, lead_id }) {
-  return {
-    description,
-    date,
-    time: time || '09:00',
-    ...(lead_id ? { lead_id } : {}),
-  };
+// Pakistan time (UTC+5, no daylight saving) -> the UTC instants WorksApp's own diary form sends.
+export function slot(date, time, minutes, now = new Date()) {
+  const [y, m, d] = date.split('-').map(Number);
+  const [hh, mm] = time.split(':').map(Number);
+  const day = new Date(Date.UTC(y, m - 1, d));
+  if (day.getUTCFullYear() !== y || day.getUTCMonth() !== m - 1 || day.getUTCDate() !== d) throw new UserError('That date is not valid.');
+  const start = new Date(Date.UTC(y, m - 1, d, hh - 5, mm));
+  const end = new Date(start.getTime() + minutes * 60_000);
+  if (start.getTime() < now.getTime() - 5 * 60_000) throw new UserError('That time is in the past. Pick a time from now on.');
+  if (start.getTime() > now.getTime() + 90 * 86_400_000) throw new UserError('Please schedule at most 90 days ahead.');
+  const endPk = new Date(end.getTime() + 5 * 3600_000);
+  if (endPk.toISOString().slice(0, 10) !== date) throw new UserError('The follow-up must end on the same day.');
+  return { start, end, endLabel: endPk.toISOString().slice(11, 16) };
 }
 
-function summarize(reply) {
-  if (!reply || typeof reply !== 'object') return 'saved';
-  return { message: reply.message, uuid: reply.uuid || reply.data?.uuid };
+// The lead must be in the employee's own WorksApp list (WorksApp itself decides what that list holds).
+async function findOwnLead(ctx, leadId) {
+  const rows = await ctx.worksapp.get('/myday/more', { search: String(leadId), filter: 'all', type: 'p1', offset: 0, limit: 5, status: '' });
+  const hit = (Array.isArray(rows) ? rows : []).find((r) => Number(r.lead_id) === leadId);
+  if (!hit) throw new UserError(`Lead ${leadId} is not in your WorksApp list, so I can't add a follow-up for it.`);
+  const c = compactMyDay(hit);
+  return { lead_id: leadId, name: c.name, step: c.step };
+}
+
+// Same body the WorksApp diary form sends (checked on UAT 2026-12-11: POST /tasks/store ->
+// {"success":true,"message":"Task Added!","id":...}; the lead's My Day then shows the new time).
+export function buildTaskPayload({ lead_id, type, date, note }, when) {
+  return {
+    type,
+    desc: note,
+    start_date: date,
+    end_date: date,
+    start_time: when.start.toISOString(),
+    end_time: when.end.toISOString(),
+    lead_id,
+    done: false,
+    ...(type === 'call' ? { source: 'diary' } : {}),
+  };
 }

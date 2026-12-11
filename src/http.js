@@ -47,7 +47,7 @@ function html(res, status, body) {
     'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY,
     'X-Frame-Options': 'DENY',
     // form-action also covers the redirect after sign-in, so it must allow the places we send people back to.
-    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${FORM_TARGETS}; frame-ancestors 'none'`,
+    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src ${pages?.SCRIPT_HASH || "'none'"}; form-action 'self' ${FORM_TARGETS}; base-uri 'none'; frame-ancestors 'none'`,
   });
   res.end(body);
 }
@@ -137,7 +137,7 @@ const httpServer = http.createServer(async (req, res) => {
       }
       if (!pend) return html(res, 400, pages.errorPage('This sign-in page expired.'));
       const out = await oauth.completeSignIn(txn, form.email, form.password, clientIp(req));
-      if (out.redirect) return redirect(res, out.redirect);
+      if (out.redirect) return html(res, 200, pages.connectedPage(out.redirect)); // "Connected ✓", then back to Claude
       return html(res, 200, pages.signInPage({ txn, clientName: pend.clientName, error: out.error, email: form.email, q: form.q }));
     }
 
