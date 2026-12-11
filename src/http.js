@@ -9,7 +9,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { config, assertConfig } from './config.js';
 
 assertConfig('http');
-const { createServer, devContext } = await import('./server.js');
+const { createServer, devContext, VERSION } = await import('./server.js');
 const oauthMode = config.authMode !== 'dev';
 const oauth = oauthMode ? await import('./oauth/provider.js') : null;
 const pages = oauthMode ? await import('./oauth/pages.js') : null;
@@ -97,7 +97,7 @@ const httpServer = http.createServer(async (req, res) => {
 
   try {
     if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
-    if (p === '/health') return json(res, 200, { ok: true, mode: oauthMode ? 'oauth' : 'dev' });
+    if (p === '/health') return json(res, 200, { ok: true, version: VERSION, mode: oauthMode ? 'oauth' : 'dev' });
 
     if (!oauthMode) {
       if (p !== MCP_PATH) return json(res, 404, { error: 'Not found' });

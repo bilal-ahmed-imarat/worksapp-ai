@@ -93,8 +93,13 @@ function render(data) {
     body.appendChild(e);
     if (!overdue || data.total === 0) setTimeout(() => confetti(head), 150);
   }
+  // Same counting as the header: real items grouped by step, sorted by time (no time last).
+  // Test entries go in their own dimmed group at the end, so the numbers always match the chips.
   const groups = {};
-  for (const it of items) (groups[it.step || 'Other'] ||= []).push(it);
+  const tests = [];
+  for (const it of items) (it.test_data ? tests : (groups[it.step || 'Other'] ||= [])).push(it);
+  for (const list of Object.values(groups)) list.sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+  if (tests.length) groups['Test entries'] = tests;
   let n = 0;
   for (const [step, list] of Object.entries(groups)) {
     const g = el('div', 'group');
@@ -111,6 +116,7 @@ function render(data) {
       if (it.action) meta.appendChild(el('span', `pill${overdue ? ' hot' : ''}`, it.action));
       meta.append(`#${it.lead_id}`);
       if (it.open_tasks) meta.append(` · ${it.open_tasks} open task${it.open_tasks > 1 ? 's' : ''}`);
+      if (it.since) meta.append(` · since ${new Date(`${it.since}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: it.since.slice(0, 4) === String(new Date().getFullYear()) ? undefined : 'numeric' })}`);
       if (it.state) meta.append(` · ${it.state}`);
       if (it.test_data) meta.append(' · test entry');
       mid.appendChild(meta);

@@ -30,7 +30,7 @@ test('My Day rows become short items grouped by step, timed first', () => {
     { lead_id: 1, name: 'Ali Raza', step: 'kyc', status: 'call', start_time: '11 December 2026, 12:00 AM' },
     { lead_id: 2, name: 'Sara Khan', step: 'kyc', status: 'meeting', start_time: '11 December 2026, 03:00 PM', task_count: 2 },
     { lead_id: 3, name: 'Omar', step: 'booking_form', status: 'call', start_time: '11 December 2026, 10:00 AM' },
-  ].map(compactMyDay);
+  ].map((r) => compactMyDay(r));
   const g = groupByStep(items);
   assert.deepEqual(Object.keys(g), ['KYC', 'Booking form']);
   assert.equal(g.KYC[0].lead_id, 2);
@@ -51,4 +51,14 @@ test('records, units and rebates keep only safe, short fields', () => {
   assert.equal(u.fractional, true);
   const rb = compactRebate({ id: 1, name: 'N', unit_value: '40000', status: 'inProgress', rebate_category: 'fresh_investment', created_at: '2025-07-10T11:37:54.000000Z' });
   assert.deepEqual(rb, { id: 1, name: 'N', amount: 40000, status: 'inProgress', category: 'fresh investment', created: '2025-07-10' });
+});
+
+test('real UAT My Day rows: KFI step, InProgress, carried-forward dates', () => {
+  const today = '2026-12-11';
+  const a = compactMyDay({ lead_id: 1851022, name: 'new user', start_time: '11 December 2026, 04:03 PM', status: 'call', current_status: 'InProgress', step: 'kfi', task_count: 1 }, today);
+  assert.deepEqual(a, { lead_id: 1851022, name: 'new user', step: 'KFI', action: 'call', time: '16:03', open_tasks: 1 });
+  const b = compactMyDay({ lead_id: 1854790, name: 'Rana aamir', start_time: '25 June 2026, 01:44 PM', status: 'call', current_status: 'in_progress', step: 'booking_form' }, today);
+  assert.equal(b.since, '2026-06-25');
+  assert.equal(b.state, undefined);
+  for (const n of ['lead test', 'Test Images types', 'tester User', 'abc test', 'Zohran test', 'sdfsdf sdfsdf']) assert.equal(looksLikeTestData(n), true, n);
 });

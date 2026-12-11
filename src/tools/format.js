@@ -32,6 +32,7 @@ export function todayPk(now = new Date()) {
 
 const STEP_LABELS = {
   p1: 'P1', kyc: 'KYC', booking_form: 'Booking form', receiving_report: 'Receiving report', p3: 'P3',
+  kfi: 'KFI', bp: 'BP', ipm: 'IPM', cp: 'CP',
 };
 const label = (v) => (v ? STEP_LABELS[v] || String(v).replace(/_/g, ' ') : undefined);
 
@@ -39,14 +40,14 @@ const label = (v) => (v ? STEP_LABELS[v] || String(v).replace(/_/g, ' ') : undef
 export function looksLikeTestData(name) {
   const n = String(name || '').toLowerCase().trim();
   if (!n) return true;
-  if (/\b(test|testing|dummy|asd+|qwe+|xyz|abc)\b/.test(n)) return true;
+  if (/\b(test\w*|dummy|asd\w*|sdf\w*|qwe\w*|xyz|abc)\b/.test(n)) return true;
   const letters = n.replace(/[^a-z]/g, '');
   return letters.length >= 4 && new Set(letters).size <= 3; // "asdasd asdasd", "aaaa"
 }
 
 // One My Day row -> compact item.
-export function compactMyDay(r) {
-  const { time } = parseWaDate(r.start_time);
+export function compactMyDay(r, today = todayPk()) {
+  const { date, time } = parseWaDate(r.start_time);
   const item = {
     lead_id: r.lead_id,
     name: r.name,
@@ -55,7 +56,9 @@ export function compactMyDay(r) {
     time: time || undefined,
     open_tasks: r.task_count || undefined,
   };
-  if (r.current_status && r.current_status !== 'in_progress') item.state = r.current_status.replace(/_/g, ' ');
+  if (date && date < today) item.since = date; // carried forward from an earlier day
+  const state = String(r.current_status || '').replace(/[\s_]/g, '').toLowerCase();
+  if (state && state !== 'inprogress') item.state = String(r.current_status).replace(/_/g, ' ');
   if (looksLikeTestData(r.name)) item.test_data = true;
   return item;
 }

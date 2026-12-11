@@ -37,7 +37,7 @@ export function registerMyDayTools(server, ctx) {
       });
       const { rows } = capRows(data);
       const more = rows.length > limit;
-      const items = rows.slice(0, limit).map(compactMyDay);
+      const items = rows.slice(0, limit).map((r) => compactMyDay(r));
       const real = items.filter((i) => !i.test_data);
       const byStep = countBy(real, 'step');
       const noTime = real.filter((i) => !i.time).length;
@@ -82,7 +82,7 @@ export function registerMyDayTools(server, ctx) {
         // Double-check on our side in case WorksApp ignores the search term.
         .filter((r) => String(r.lead_id) === query || String(r.name || '').toLowerCase().includes(q))
         .slice(0, 10)
-        .map(compactMyDay);
+        .map((r) => compactMyDay(r));
       return {
         result: { query, count: list.length, matches: list },
         recordIds: list.map((i) => i.lead_id),
