@@ -14,6 +14,25 @@ const ALLOWED_ROUTES = [
   ['GET', /^\/diary\/tasks$/],                      // task list
   ['POST', /^\/diary\/tasks\/[0-9a-f-]{36}\/complete$/], // complete one task (by uuid)
   ['POST', /^\/tasks\/store$/],                     // create one task
+  ['GET', /^\/myday$/],                            // page HTML, read ONLY for the employee's role + permission names
+  ['GET', /^\/more-deals$/],                       // own deals (paged)
+  ['GET', /^\/more-clients$/],                     // own clients (paged)
+  ['GET', /^\/more-leads$/],                       // own leads (paged)
+  ['GET', /^\/more-lead-items$/],                  // own Data Bank items (paged)
+  ['GET', /^\/capstone\/inventories$/],            // inventory search (12 per page)
+  ['GET', /^\/active\/projects\/list$/],           // active projects
+  ['GET', /^\/rebates-data\/more$/],               // own rebates (paged)
+];
+
+// HARD DENYLIST (Jadoon, 2026-12-11): the gateway never does bulk activity, whatever the
+// employee's WorksApp role allows. Checked BEFORE the allowlist, so a future allowlist
+// mistake still cannot reach these. Matches bulk, import/CSV, export/download, delete,
+// transfer/share, assign and admin-style routes.
+const DENIED_PATTERNS = [
+  /bulk/i, /import/i, /csv/i, /export/i, /download/i, /generate-pdf/i,
+  /delete|destroy|remove|revert/i, /transfer/i, /share/i, /assign/i,
+  /cron/i, /\/(users?|roles|permissions|teams|team-groups|ops|lddr|lead-bank|leads-distribution|configuration[\w-]*|day-structure)(\/|$)/i,
+  /^\/(_debugbar|_ignition|development-logs)/i,
 ];
 
 export class NotAllowedError extends Error {}
@@ -58,17 +77,23 @@ export class WorksAppClient {
 
   // ---- low level -----------------------------------------------------------
   _checkAllowed(method, path) {
+    if (method === 'DELETE' || DENIED_PATTERNS.some((re) => re.test(path))) {
+      throw new NotAllowedError(`Blocked: bulk, import, export, delete, transfer and admin actions are not available through Claude (${method} ${path}). Use WorksApp directly.`);
+    }
     const ok = ALLOWED_ROUTES.some(([m, re]) => m === method && re.test(path));
     if (!ok) throw new NotAllowedError(`Blocked by gateway allowlist: ${method} ${path}`);
   }
 
-  async _raw(method, path, { query, body } = {}) {
+  async _raw(method, path, { query, body, html = false } = {}) {
     this._checkAllowed(method, path);
+    if (body && Object.values(body).some((v) => Array.isArray(v) && v.length > 1)) {
+      throw new NotAllowedError('Blocked: only one record can be changed at a time through Claude.');
+    }
     const url = new URL(this.baseUrl + path);
     if (query) for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
     const headers = {
-      Accept: 'application/json',
-      'X-Requested-With': 'XMLHttpRequest',
+      Accept: html ? 'text/html' : 'application/json',
+      ...(html ? {} : { 'X-Requested-With': 'XMLHttpRequest' }),
       Origin: this.baseUrl,
       Referer: this.baseUrl + '/',
       'User-Agent': 'worksapp-gateway/0.1',
@@ -124,6 +149,7 @@ export class WorksAppClient {
     }
     if (res.status >= 400) throw new WorksAppError(`WorksApp error (HTTP ${res.status})`, res.status);
     const ct = res.headers.get('content-type') || '';
+    if (opts.html) return res.text();
     if (ct.includes('application/json')) return res.json();
     const text = await res.text();
     return text ? { _nonJson: true, status: res.status } : {};
@@ -138,5 +164,6 @@ export class WorksAppClient {
   }
 
   get(path, query) { return this.request('GET', path, { query }); }
+  getHtml(path, query) { return this.request('GET', path, { query, html: true }); }
   post(path, body) { return this.request('POST', path, { body }); }
 }

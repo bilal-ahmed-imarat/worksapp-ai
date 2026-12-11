@@ -7,15 +7,32 @@ Version 0.3 runs on your laptop against WorksApp **UAT**. In HTTP mode each empl
 signs in with **their own WorksApp account** (OAuth). Claude never sees the password, and
 the gateway keeps only the WorksApp session, encrypted, never the password.
 
-## Tools in this version
+## Tools in this version (0.5.0)
 
-| Tool | What it does | Changes data? |
-|---|---|---|
-| `get_my_day` | My Day list (today, overdue, done, all), 20 per page | No |
-| `find_lead` | Find a lead in your own list by name or Lead ID (max 10) | No |
-| `list_my_tasks` | Diary tasks for one day, optional text filter | No |
-| `complete_task` | Mark one task done, after a preview + confirmation | Yes |
-| `create_task` | Create one task, after a preview + confirmation. **Off by default**, see below | Yes |
+Each employee only sees the tools their own WorksApp role allows. The gateway reads the
+employee's permission names from WorksApp at sign-in and every 6 hours (role + permission
+names only; nothing else from that page is kept). Ask Claude "what can I do here?" to see them.
+
+| Tool | What it does | Needs WorksApp permission | Changes data? |
+|---|---|---|---|
+| `my_access` | Your role and the tools you have | (everyone) | No |
+| `get_my_day` | My Day (today, overdue, done, all), grouped by step. Shows the branded My Day card | `myday.more-data` | No |
+| `find_lead` | Find a lead in your own list by name or Lead ID (max 10) | `myday.more-data` | No |
+| `list_my_tasks` | Diary tasks for a day or a date range (max 31 days) | `tasks.diary` | No |
+| `complete_task` | Mark one task done, after a preview + confirmation | `tasks.complete` | Yes |
+| `create_task` | Create one task, after a preview + confirmation. **Off by default**, see below | `tasks.store` | Yes |
+| `list_my_deals` | Your deals with step and status, filter by step or name | `more_deals` | No |
+| `list_my_clients` | Your clients with step and next action | `more_clients` | No |
+| `list_my_leads` | Your leads with next action and time | `more_leads` | No |
+| `list_my_data_bank` | Your Data Bank items (names and IDs) | `more.leads.bank.items` | No |
+| `list_projects` | Active projects (name, code, id) | `active-projects` | No |
+| `search_inventory` | Available units by project, type, bedrooms (12 per page) | `capstone.inventories` | No |
+| `list_my_rebates` | Your rebate requests with amount and status | `rebates.more-data` | No |
+
+No bulk, ever: bulk, import/CSV, export/download, delete, transfer/share, assign and admin
+routes (and every DELETE request) are hard-blocked in `src/worksapp/client.js`, even if they
+were added to the allowlist by mistake, and a request may change only one record.
+`npm test` checks this against 104 real WorksApp routes.
 
 Guardrails: the gateway can only call the WorksApp addresses listed in
 `src/worksapp/client.js` (everything else is blocked), max 20 rows per answer,
@@ -95,6 +112,32 @@ added once in the config file instead:
    ```
 3. In a new chat ask: *"What's on my day today in WorksApp?"*
 
+**Claude desktop app with your own WorksApp login, all on 127.0.0.1 (no tunnel).**
+This runs the real employee sign-in, but locally. `mcp-remote` is a small bridge that the
+desktop app starts; it opens the sign-in page in your browser and keeps the token.
+
+1. In `.env`: `AUTH_MODE=oauth`, `PUBLIC_URL=http://127.0.0.1:3100`, `PORT=3100`, and a
+   `STORE_SECRET`.
+2. Start the gateway and leave the window open: `npm run start:http`
+3. Claude desktop app > **Settings > Developer > Edit Config**, replace the `worksapp` entry with:
+   ```json
+   {
+     "mcpServers": {
+       "worksapp": {
+         "command": "C:\\Program Files\\nodejs\\npx.cmd",
+         "args": ["-y", "mcp-remote", "http://127.0.0.1:3100/mcp"]
+       }
+     }
+   }
+   ```
+4. Fully quit Claude (also from the system tray) and reopen it. Your browser opens the
+   "Sign in to WorksApp" page: sign in with your WorksApp email and password. The page then
+   says you can close it.
+5. In a chat ask *"What's on my day today?"*
+
+To sign in again as someone else: quit Claude, delete the folder
+`%USERPROFILE%\.mcp-auth`, and reopen Claude.
+
 **claude.ai "Add custom connector" with your own WorksApp login (the real employee flow).**
 Claude's connectors connect from Anthropic's cloud, so the gateway needs a public HTTPS
 address. Use a temporary Cloudflare tunnel in front of 127.0.0.1:
@@ -149,8 +192,12 @@ src/oauth/                sign-in page, OAuth server, encrypted sign-in store
 src/config.js             settings from .env
 src/worksapp/client.js    WorksApp session login + allowlist of addresses
 src/guard/                limits, confirm codes, audit log, masking
-src/tools/                the tools
+src/tools/                the tools (format.js turns WorksApp rows into short answers)
+src/worksapp/permissions.js  which tools each role gets
+src/ui/                   branded cards (source); ui-dist/ = built cards (committed)
+scripts/build-ui.mjs      builds the cards: npm run build:ui
 scripts/probe.js          read-only connection check
+test/                     npm test
 ```
 
 ## Production server (about 700 employees)

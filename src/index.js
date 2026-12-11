@@ -6,5 +6,5 @@ import { config, assertConfig } from './config.js';
 
 assertConfig('stdio');
 const { createServer, devContext } = await import('./server.js');
-await createServer(devContext()).connect(new StdioServerTransport());
+await createServer(await devContext()).connect(new StdioServerTransport());
 console.error(`[worksapp-gateway] running on stdio against ${config.baseUrl}`);

@@ -3,33 +3,58 @@
 import { z } from 'zod';
 import { guarded } from './helpers.js';
 import { capRows, } from '../guard/limits.js';
-import { pick } from '../guard/mask.js';
 import { config } from '../config.js';
-
-const FIELDS = ['lead_id', 'name', 'start_time', 'status', 'current_status', 'step', 'type', 'task_count'];
+import { compactMyDay, groupByStep, countBy, todayPk } from './format.js';
+import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
+import { cardUri } from '../ui/registry.js';
 
 export function registerMyDayTools(server, ctx) {
-  server.registerTool(
+  const uri = cardUri('my-day');
+  const register = (name, cfg, cb) => (uri
+    ? registerAppTool(server, name, { ...cfg, _meta: { ui: { resourceUri: uri } } }, cb)
+    : server.registerTool(name, cfg, cb));
+
+  register(
     'get_my_day',
     {
       title: 'My Day',
       description:
-        "List the signed-in employee's My Day items (leads and clients to work on) from WorksApp. " +
-        `Returns at most ${config.maxRows} items per call. Use offset to see the next page (max 4 more pages).`,
+        "Show the signed-in employee's My Day (leads and clients to work on) from WorksApp, grouped by deal step " +
+        '(P1, KYC, Booking form, ...) and sorted by time. Starts with a one-line summary. ' +
+        `Default 10 items, at most ${config.maxRows} per call; use offset for the next page. ` +
+        'Items marked test_data look like dummy entries; mention them only if the user asks.',
       inputSchema: {
         filter: z.enum(['today', 'overdue', 'done', 'all']).default('today').describe('Which list to show'),
+        limit: z.number().int().min(1).max(config.maxRows).default(10).describe('How many items to return'),
         offset: z.number().int().min(0).max(config.maxRows * 4).default(0).describe('Skip this many items (paging)'),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    guarded(ctx, 'get_my_day', 'read', async ({ filter, offset }) => {
+    guarded(ctx, 'get_my_day', 'read', async ({ filter, limit, offset }) => {
+      // Ask for one extra row so we know if there is a next page.
       const data = await ctx.worksapp.get('/myday/more', {
-        filter, type: 'p1', offset, limit: config.maxRows, search: '', status: '',
+        filter, type: 'p1', offset, limit: limit + 1, search: '', status: '',
       });
-      const { rows, truncated } = capRows(data);
-      const items = rows.map((r) => pick(r, FIELDS));
+      const { rows } = capRows(data);
+      const more = rows.length > limit;
+      const items = rows.slice(0, limit).map(compactMyDay);
+      const real = items.filter((i) => !i.test_data);
+      const byStep = countBy(real, 'step');
+      const noTime = real.filter((i) => !i.time).length;
+      const summary =
+        `${real.length} item(s) ${filter === 'all' ? 'in total on this page' : filter}` +
+        (real.length ? `: ${Object.entries(byStep).map(([k, v]) => `${v} ${k}`).join(', ')}` : '') +
+        (noTime ? `. ${noTime} have no time set` : '') +
+        (items.length - real.length ? `. ${items.length - real.length} look like test entries` : '') +
+        (more ? `. More available: call again with offset ${offset + limit}.` : '.');
+      const structured = {
+        card: 'my-day', filter, date: todayPk(), offset, limit,
+        total: real.length, counts: byStep, no_time: noTime, test_count: items.length - real.length,
+        items, next_offset: more ? offset + limit : null,
+      };
       return {
-        result: { filter, offset, count: items.length, more_available: truncated || items.length === config.maxRows, items },
+        result: { summary, filter, groups: groupByStep(items), ...(more ? { next_offset: offset + limit } : {}) },
+        structured,
         recordIds: items.map((i) => i.lead_id),
         rows: items.length,
       };
@@ -57,7 +82,7 @@ export function registerMyDayTools(server, ctx) {
         // Double-check on our side in case WorksApp ignores the search term.
         .filter((r) => String(r.lead_id) === query || String(r.name || '').toLowerCase().includes(q))
         .slice(0, 10)
-        .map((r) => pick(r, FIELDS));
+        .map(compactMyDay);
       return {
         result: { query, count: list.length, matches: list },
         recordIds: list.map((i) => i.lead_id),

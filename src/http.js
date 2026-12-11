@@ -80,7 +80,7 @@ async function handleMcp(req, res, ctx) {
   }
   const body = await readBody(req);
   const server = createServer(ctx);
-  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined }); // stateless
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true }); // stateless
   res.on('close', () => { transport.close(); server.close(); });
   for (const [k, v] of Object.entries(CORS)) res.setHeader(k, v);
   await server.connect(transport);
@@ -101,7 +101,7 @@ const httpServer = http.createServer(async (req, res) => {
 
     if (!oauthMode) {
       if (p !== MCP_PATH) return json(res, 404, { error: 'Not found' });
-      return await handleMcp(req, res, devContext());
+      return await handleMcp(req, res, await devContext());
     }
 
     // OAuth discovery
@@ -157,9 +157,23 @@ const httpServer = http.createServer(async (req, res) => {
           'WWW-Authenticate': `Bearer resource_metadata="${config.publicUrl}/.well-known/oauth-protected-resource/mcp"`,
         });
       }
+      let access;
+      try {
+        access = await oauth.getAccess(who.grantId);
+      } catch (e) {
+        if (e.status === 401) {
+          oauth.revokeGrant(who.grantId, 'WorksApp session expired');
+          return json(res, 401, { error: 'invalid_token', error_description: 'WorksApp sign-in expired' }, {
+            'WWW-Authenticate': `Bearer resource_metadata="${config.publicUrl}/.well-known/oauth-protected-resource/mcp"`,
+          });
+        }
+        console.error('[access]', who.email, e.message);
+        return json(res, 503, { jsonrpc: '2.0', error: { code: -32000, message: 'Could not read your WorksApp permissions. Try again in a minute.' }, id: null });
+      }
       return await handleMcp(req, res, {
         userKey: who.email,
         worksapp: who.worksapp,
+        access,
         onSessionExpired: () => oauth.revokeGrant(who.grantId, 'WorksApp session expired'),
       });
     }

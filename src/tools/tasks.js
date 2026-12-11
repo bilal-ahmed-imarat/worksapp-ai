@@ -4,13 +4,17 @@ import { guarded, UserError } from './helpers.js';
 import { capRows, checkWriteQuota } from '../guard/limits.js';
 import { issueCode, verifyCode } from '../guard/confirm.js';
 import { config } from '../config.js';
+import { parseWaDate, todayPk } from './format.js';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayPk();
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
 
 async function loadTasks(ctx) {
   const data = await ctx.worksapp.get('/diary/tasks');
-  return (Array.isArray(data) ? data : []).map((t) => ({ uuid: t.uuid, date: t.date, description: t.description }));
+  // WorksApp returns ALL diary tasks with dates like "18 August 2026"; normalise to YYYY-MM-DD.
+  return (Array.isArray(data) ? data : []).map((t) => ({
+    uuid: t.uuid, date: parseWaDate(t.date).date || t.date, description: String(t.description || '').trim(),
+  }));
 }
 
 export function registerTaskTools(server, ctx) {
@@ -18,21 +22,30 @@ export function registerTaskTools(server, ctx) {
     'list_my_tasks',
     {
       title: 'My tasks',
-      description: `List the employee's diary tasks for one day (default today), optionally filtered by text. Max ${config.maxRows} results.`,
+      description: `List the employee's diary tasks for one day (default today) or a short date range, optionally filtered by text. Max ${config.maxRows} results.`,
       inputSchema: {
-        date: dateSchema.optional().describe('Day to show, YYYY-MM-DD. Defaults to today.'),
+        date: dateSchema.optional().describe('Day to show, YYYY-MM-DD. Defaults to today (Pakistan time).'),
+        to_date: dateSchema.optional().describe('Optional end of range, YYYY-MM-DD, at most 31 days after date'),
         text: z.string().trim().max(60).optional().describe('Only tasks whose description contains this text'),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    guarded(ctx, 'list_my_tasks', 'read', async ({ date, text }) => {
-      const day = date || today();
+    guarded(ctx, 'list_my_tasks', 'read', async ({ date, to_date, text }) => {
+      const from = date || today();
+      const to = to_date || from;
+      if (to < from) throw new UserError('to_date must be on or after date.');
+      if ((Date.parse(to) - Date.parse(from)) / 86_400_000 > 31) throw new UserError('Please ask for at most 31 days at a time.');
       const all = await loadTasks(ctx);
-      const filtered = all.filter((t) => String(t.date || '').startsWith(day)
-        && (!text || String(t.description || '').toLowerCase().includes(text.toLowerCase())));
+      const filtered = all
+        .filter((t) => t.date >= from && t.date <= to
+          && (!text || t.description.toLowerCase().includes(text.toLowerCase())))
+        .sort((a, b) => a.date.localeCompare(b.date));
       const { rows, truncated, total } = capRows(filtered);
+      const summary = total
+        ? `${total} task(s) ${from === to ? `on ${from}` : `from ${from} to ${to}`}${truncated ? `, showing the first ${rows.length}` : ''}.`
+        : `No tasks ${from === to ? `on ${from}` : `from ${from} to ${to}`}.`;
       return {
-        result: { date: day, total_matching: total, showing: rows.length, truncated, tasks: rows },
+        result: { summary, from, to, total_matching: total, truncated, tasks: rows },
         recordIds: rows.map((t) => t.uuid),
         rows: rows.length,
       };

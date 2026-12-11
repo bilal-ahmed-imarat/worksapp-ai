@@ -7,6 +7,7 @@ import { config } from '../config.js';
 import { db, saveStore, hash, randomToken } from './store.js';
 import { WorksAppClient, WorksAppError } from '../worksapp/client.js';
 import { audit } from '../guard/audit.js';
+import { fetchAccess, ACCESS_MAX_AGE_MS } from '../worksapp/permissions.js';
 
 const CODE_TTL_MS = 60_000;
 const PENDING_TTL_MS = 10 * 60_000;
@@ -136,9 +137,11 @@ export async function completeSignIn(txn, email, password, ip) {
   }
 
   const client = new WorksAppClient({ email, password });
+  let access;
   try {
     await client.login();
     await client.get('/myday/more', { filter: 'today', type: 'p1', offset: 0, limit: 1 }); // proves the session works
+    access = await fetchAccess(client); // role + permission names only
   } catch (e) {
     noteFail(`ip:${ip}`); noteFail(`email:${email}`);
     const detail = e.cause?.code ? `${e.message} (${e.cause.code}${e.cause.hostname ? ' ' + e.cause.hostname : ''})` : e.message;
@@ -152,13 +155,13 @@ export async function completeSignIn(txn, email, password, ip) {
 
   pending.delete(txn);
   const grantId = randomToken(12);
-  db.grants[grantId] = { email, clientId: p.clientId, cookies: client.exportCookies(), created: Date.now() };
+  db.grants[grantId] = { email, clientId: p.clientId, cookies: client.exportCookies(), access, created: Date.now() };
   saveStore();
   attachClient(grantId, client);
 
   const code = randomToken(24);
   codes.set(hash(code), { grantId, clientId: p.clientId, redirectUri: p.redirectUri, challenge: p.challenge, exp: Date.now() + CODE_TTL_MS });
-  audit({ user: email, tool: 'oauth.sign_in', kind: 'auth', outcome: 'ok', client: p.clientName });
+  audit({ user: email, tool: 'oauth.sign_in', kind: 'auth', outcome: 'ok', client: p.clientName, role: access.role });
 
   const back = new URL(p.redirectUri);
   back.searchParams.set('code', code);
@@ -239,6 +242,26 @@ export function authenticate(authHeader) {
   const g = db.grants[t.grantId];
   if (!g) return null;
   return { grantId: t.grantId, email: g.email, worksapp: getClient(t.grantId) };
+}
+
+// The employee's role + permission names, re-read from WorksApp every 6 hours so role changes
+// in WorksApp reach Claude without a reconnect. If WorksApp is briefly unreachable we keep the
+// last known list; with no list at all we fail closed (the error reaches the caller).
+export async function getAccess(grantId) {
+  const g = db.grants[grantId];
+  if (!g) throw new Error('Sign-in was revoked');
+  if (g.access && Date.now() - g.access.at < ACCESS_MAX_AGE_MS) return g.access;
+  try {
+    const access = await fetchAccess(getClient(grantId));
+    if (db.grants[grantId]) { db.grants[grantId].access = access; saveStore(); }
+    if (g.access?.role && g.access.role !== access.role) {
+      audit({ user: g.email, tool: 'oauth.access', kind: 'auth', outcome: 'ok', error: `role changed ${g.access.role} -> ${access.role}` });
+    }
+    return access;
+  } catch (e) {
+    if (g.access && !(e.status === 401)) return g.access;
+    throw e;
+  }
 }
 
 function attachClient(grantId, client) {

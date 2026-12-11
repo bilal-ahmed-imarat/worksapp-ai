@@ -56,7 +56,7 @@ cd /opt/worksapp-ai
 pm2 start deploy/ecosystem.config.cjs
 pm2 save
 pm2 startup        # run the command it prints, once
-curl -s http://127.0.0.1:3100/health
+pm2 logs worksapp-ai --lines 5 --nostream
 ```
 Expect `{"ok":true,"mode":"oauth"}`.
 
@@ -86,4 +86,16 @@ tail -f /opt/worksapp-ai/logs/audit-$(date +%F).jsonl   # who did what
 To sign everyone out: `pm2 stop worksapp-ai && rm /opt/worksapp-ai/data/store.json && pm2 start worksapp-ai`.
 
 ## Updating the code later
-Repeat step 2 (copy `src` again), then `pm2 restart worksapp-ai`.
+On the server, as `appuser`:
+
+```bash
+cd /opt/worksapp-ai
+git pull
+npm ci --omit=dev
+pm2 restart worksapp-ai
+pm2 logs worksapp-ai --lines 5 --nostream
+```
+
+The branded cards are already built (`ui-dist/` is in git), so the server needs no build step.
+If you change anything in `src/ui/`, run `npm run build:ui` on your laptop and commit `ui-dist/`.
+After an update that adds tools, employees may need to start a new chat to see them.
