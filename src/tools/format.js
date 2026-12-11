@@ -137,3 +137,33 @@ export function compactRebate(r) {
 export function clean(obj) {
   return JSON.parse(JSON.stringify(obj));
 }
+
+// Add days to a YYYY-MM-DD date.
+export function addDays(iso, days) {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+// One row of the "My Tasks" list (GET /my-tasks) -> compact meeting/call.
+// Rows look like { id, uuid, lead_id, lead_name, type: "Meeting"|"Call", start: "12 December 2026, 04:00 PM",
+// end, done: "Pending"|"Done", description, user_id, ... }. Phone/CNIC are not in these rows.
+export function compactTask(r) {
+  const s = parseWaDate(r.start);
+  const e = parseWaDate(r.end);
+  const leadId = num(r.lead_id);
+  const item = {
+    task_id: num(r.id),
+    uuid: typeof r.uuid === 'string' && /^[0-9a-f-]{36}$/i.test(r.uuid) ? r.uuid : undefined,
+    type: String(r.type || '').toLowerCase() || undefined, // meeting | call
+    date: s.date || undefined,
+    time: s.time || undefined,
+    end_time: e.time || undefined,
+    lead_id: typeof leadId === 'number' ? leadId : undefined,
+    name: r.lead_name && r.lead_name !== '-' ? r.lead_name : undefined,
+    note: String(r.description || '').trim().slice(0, 200) || undefined,
+    done: String(r.done || '').toLowerCase() === 'done' || undefined,
+  };
+  if (item.name && looksLikeTestData(item.name)) item.test_data = true;
+  return item;
+}

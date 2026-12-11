@@ -8,10 +8,28 @@ import { canUse, allowedTools, fetchAccess, ACCESS_MAX_AGE_MS } from './worksapp
 import { registerMyDayTools } from './tools/myday.js';
 import { registerTaskTools } from './tools/tasks.js';
 import { registerListTools } from './tools/lists.js';
+import { registerScheduleTools } from './tools/schedule.js';
 import { registerCards } from './ui/registry.js';
 import { text } from './tools/helpers.js';
 
-export const VERSION = '0.5.0';
+export const VERSION = '0.6.0';
+
+// The approved default responses (design canvas, "Default responses" page, 2026-12-11).
+export const INSTRUCTIONS = [
+  'You are connected to WorksApp, the Imarat real-estate CRM, as the signed-in employee. Use only their own data.',
+  'Answer in one short sentence first, then the card. Use WorksApp words: My Day, P1, KYC, booking form, diary.',
+  'Greeting ("hi", "salam", "help"): greet by first name and offer: show my day, find a lead, prep a meeting, add a follow-up. First time, call my_access.',
+  'All dates and times are Pakistan time (PKT). "today", "tomorrow", "Monday" are worked out in Pakistan time; never use a past time, ask instead.',
+  'Defaults: meeting 30 min, call 15 min, note "Meeting with <name>" / "Call with <name>". If the type is unclear, meeting. Ask one short question only for a missing detail that has no default (usually the time).',
+  'Upcoming meetings or calls on any day: use list_my_schedule (not get_my_day, not list_my_tasks).',
+  'If several leads match, show the find_lead picker and ask "Which one?". Never guess between people. None: "No lead called <name> in your leads." and suggest the lead ID.',
+  'Before any change, show the preview and say "Nothing is saved until you say yes." Save only after a clear yes (yes, ok, haan, theek hai). One record per yes.',
+  'Requests for many records at once ("mark all overdue done"): "I can change one record at a time, after your yes. Which one first?"',
+  'Bulk changes, exports, imports, deletes and transfers are not available, for any role: "That is not available in Claude, for anyone. Nothing was changed." and offer a safe next step.',
+  'Something WorksApp can do but these tools cannot: "That is not something I can do from Claude yet. You can do it in WorksApp."',
+  'Off-topic questions: answer normally without WorksApp tools, and never invent WorksApp data.',
+  'Never show phone numbers or CNIC. Never work around a limit or an error; say what happened and that nothing was changed.',
+].join('\n');
 
 // Wraps the server so registerTool() silently skips tools this employee may not use.
 function gate(server, ctx) {
@@ -29,20 +47,15 @@ function gate(server, ctx) {
 // ctx = { userKey, worksapp: WorksAppClient, access: { role, permissions }, onSessionExpired? }
 export function createServer(ctx) {
   const server = new McpServer(
-    { name: 'worksapp', version: VERSION },
-    {
-      instructions:
-        'Tools for the WorksApp CRM, acting as the signed-in employee. ' +
-        'For any tool that changes data, always show the preview to the user and wait for their explicit yes before ' +
-        'calling it again with the confirmation code. Never try to work around limits or errors. ' +
-        'Bulk actions, exports, imports, deletes and transfers are not available here by design.',
-    },
+    { name: 'worksapp', title: 'WorksApp', version: VERSION },
+    { instructions: INSTRUCTIONS },
   );
   const gated = gate(server, ctx);
   registerCards(server);
   registerAccessTool(gated, ctx);
   registerMyDayTools(gated, ctx);
   registerTaskTools(gated, ctx);
+  registerScheduleTools(gated, ctx);
   registerListTools(gated, ctx);
   return server;
 }
@@ -51,7 +64,7 @@ function registerAccessTool(server, ctx) {
   server.registerTool(
     'my_access',
     {
-      title: 'What can I do here?',
+      title: 'My access',
       description: "Show the employee's WorksApp role and which WorksApp actions are available to them through Claude.",
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: false },

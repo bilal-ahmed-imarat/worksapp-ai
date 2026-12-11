@@ -36,7 +36,22 @@ const CORS = {
   'Access-Control-Allow-Headers': 'Authorization, Content-Type, Mcp-Protocol-Version, Mcp-Session-Id, Last-Event-ID',
   'Access-Control-Expose-Headers': 'WWW-Authenticate, Mcp-Session-Id',
 };
-const SECURITY = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
+const SECURITY = {
+  'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+  ...(String(config.publicUrl || '').startsWith('https://') ? { 'Strict-Transport-Security': 'max-age=31536000' } : {}),
+};
+
+// Per-IP limit for the endpoints anyone can reach without a token (register, authorize, token, revoke).
+const OPEN_LIMIT = Number(process.env.OPEN_LIMIT_PER_MIN || 30);
+const openHits = new Map(); // ip -> [timestamps]
+function openLimited(ip) {
+  const now = Date.now();
+  const recent = (openHits.get(ip) || []).filter((t) => now - t < 60_000);
+  recent.push(now);
+  openHits.set(ip, recent);
+  if (openHits.size > 5000) for (const [k, v] of openHits) if (!v.some((t) => now - t < 60_000)) openHits.delete(k);
+  return recent.length > OPEN_LIMIT;
+}
 
 function json(res, status, obj, extra = {}) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS, ...SECURITY, ...extra });
@@ -96,7 +111,7 @@ const httpServer = http.createServer(async (req, res) => {
   const p = url.pathname;
 
   try {
-    if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
+    if (req.method === 'OPTIONS') { res.writeHead(204, { ...CORS, ...SECURITY }); return res.end(); }
     if (p === '/health') return json(res, 200, { ok: true, version: VERSION, mode: oauthMode ? 'oauth' : 'dev' });
 
     if (!oauthMode) {
@@ -110,6 +125,10 @@ const httpServer = http.createServer(async (req, res) => {
     }
     if (p === '/.well-known/oauth-authorization-server' || p === '/.well-known/openid-configuration') {
       return json(res, 200, oauth.authServerMetadata());
+    }
+
+    if (['/register', '/authorize', '/token', '/revoke'].includes(p) && openLimited(clientIp(req))) {
+      return json(res, 429, { error: 'slow_down', error_description: 'Too many requests. Please wait a minute.' }, { 'Retry-After': '60' });
     }
 
     if (p === '/register' && req.method === 'POST') {

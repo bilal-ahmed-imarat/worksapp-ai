@@ -12,7 +12,8 @@ export const TOOL_GATES = {
   get_my_day: ['myday.more-data'],
   find_lead: ['myday.more-data'],
   list_my_tasks: ['tasks.diary'],
-  complete_task: ['tasks.diary', 'tasks.complete'],
+  list_my_schedule: ['my.tasks'],
+  complete_task: ['tasks.complete'],
   create_task: ['tasks.store'],
   list_my_deals: ['more_deals'],
   list_my_clients: ['more_clients'],
@@ -37,21 +38,44 @@ function decodeEntities(s) {
   });
 }
 
-// HTML of any WorksApp Inertia page -> { role, permissions: [route names] }. Throws if not found.
-export function parseAccess(html) {
+function readPage(html) {
   const m = String(html || '').match(/data-page="([^"]*)"/);
   if (!m) throw new Error('WorksApp page did not include permissions');
-  const page = JSON.parse(decodeEntities(m[1]));
+  return JSON.parse(decodeEntities(m[1]));
+}
+
+// HTML of any WorksApp Inertia page -> { role, permissions: [route names], userId }. Throws if not found.
+// userId is only used to double-check that rows WorksApp returns belong to this employee.
+export function parseAccess(html, page = readPage(html)) {
   const auth = page?.props?.auth || {};
   const raw = Array.isArray(auth.permissions) ? auth.permissions : Object.values(auth.permissions || {});
   const permissions = [...new Set(raw.map((p) => (typeof p === 'string' ? p : p?.name)).filter((p) => typeof p === 'string'))];
   const role = typeof auth.user?.role === 'string' ? auth.user.role : auth.user?.role?.name || 'Unknown';
-  return { role, permissions };
+  const id = Number(auth.user?.id);
+  return { role, permissions, ...(Number.isInteger(id) && id > 0 ? { userId: id } : {}) };
+}
+
+// The My Day page (/myday?filter=today) in ONE call: access + today's counts + today's list.
+// Only these fields are kept; the rest of the page (phone, CNIC, SIP password...) is dropped here.
+export function parseMyDayPage(html) {
+  const page = readPage(html);
+  const p = page?.props || {};
+  const n = (v) => (v === undefined || v === null || v === '' ? null : /^\d+$/.test(String(v)) ? Number(v) : String(v)); // "99+" stays text
+  return {
+    access: { ...parseAccess(null, page), at: Date.now() },
+    counts: { today: n(p.count?.today), done: n(p.count?.done), overdue: n(p.count?.overdue) },
+    date: typeof p.dates?.current?.value === 'string' ? p.dates.current.value : null,
+    rows: Array.isArray(p.leadsdata) ? p.leadsdata : [],
+  };
 }
 
 export async function fetchAccess(worksapp) {
-  const html = await worksapp.getHtml(ACCESS_PAGE, { filter: 'today' });
+  const html = await worksapp.getHtml(ACCESS_PAGE, { filter: 'today' }, { fresh: true });
   return { ...parseAccess(html), at: Date.now() };
+}
+
+export async function fetchMyDayPage(worksapp, opts) {
+  return parseMyDayPage(await worksapp.getHtml(ACCESS_PAGE, { filter: 'today' }, opts));
 }
 
 export function canUse(access, tool) {

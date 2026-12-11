@@ -10,20 +10,27 @@ export function checkCallRate(userKey) {
   const now = Date.now();
   const recent = (calls.get(userKey) || []).filter((t) => now - t < 60_000);
   if (recent.length >= config.maxCallsPerMinute) {
-    throw new LimitError(`Too many requests: limit is ${config.maxCallsPerMinute} per minute. Please wait a moment.`);
+    throw new LimitError(`Too many requests in one minute (limit ${config.maxCallsPerMinute}). Please wait a moment and ask again.`);
   }
   recent.push(now);
   calls.set(userKey, recent);
 }
 
 export function checkWriteQuota(userKey) {
-  const day = new Date().toISOString().slice(0, 10);
+  const day = new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10); // resets at midnight Pakistan time
   const entry = writes.get(userKey);
   const count = entry && entry.day === day ? entry.count : 0;
   if (count >= config.maxWritesPerDay) {
-    throw new LimitError(`Daily limit of ${config.maxWritesPerDay} changes reached. Use WorksApp directly for more.`);
+    throw new LimitError(`You have reached today's ${config.maxWritesPerDay} changes through Claude. Reading still works; changes open again at midnight (Pakistan time), or make this one in WorksApp. Nothing was changed.`);
   }
   return () => writes.set(userKey, { day, count: count + 1 }); // call after a successful write
+}
+
+// How many changes this employee has made through Claude today (for the preview meter).
+export function writesToday(userKey) {
+  const day = new Date(Date.now() + 5 * 3600_000).toISOString().slice(0, 10);
+  const entry = writes.get(userKey);
+  return { used: entry && entry.day === day ? entry.count : 0, limit: config.maxWritesPerDay };
 }
 
 export function capRows(rows) {

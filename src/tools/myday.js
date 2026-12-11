@@ -5,6 +5,7 @@ import { guarded } from './helpers.js';
 import { capRows, } from '../guard/limits.js';
 import { config } from '../config.js';
 import { compactMyDay, groupByStep, countBy, todayPk } from './format.js';
+import { fetchMyDayPage } from '../worksapp/permissions.js';
 import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
 import { cardUri } from '../ui/registry.js';
 
@@ -31,24 +32,34 @@ export function registerMyDayTools(server, ctx) {
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     guarded(ctx, 'get_my_day', 'read', async ({ filter, limit, offset }) => {
-      // Ask for one extra row so we know if there is a next page.
-      const data = await ctx.worksapp.get('/myday/more', {
-        filter, type: 'p1', offset, limit: limit + 1, search: '', status: '',
-      });
+      // Today, first page: ONE call to the My Day page gives the true counts (to do / done / overdue)
+      // and the first ~20 rows. Other lists and pages use the small JSON endpoint.
+      let data; let pageCounts = null;
+      if (filter === 'today' && offset === 0) {
+        const page = await fetchMyDayPage(ctx.worksapp);
+        pageCounts = page.counts;
+        data = page.rows; // the page carries the first ~20 rows; one more than limit tells us there is a next page
+      } else {
+        // Ask for one extra row so we know if there is a next page.
+        data = await ctx.worksapp.get('/myday/more', { filter, type: 'p1', offset, limit: limit + 1, search: '', status: '' });
+      }
       const { rows } = capRows(data);
       const more = rows.length > limit;
       const items = rows.slice(0, limit).map((r) => compactMyDay(r));
       const real = items.filter((i) => !i.test_data);
       const byStep = countBy(real, 'step');
       const noTime = real.filter((i) => !i.time).length;
-      const summary =
-        `${real.length} item(s) ${filter === 'all' ? 'in total on this page' : filter}` +
+      const head = pageCounts && Number.isFinite(pageCounts.today)
+        ? `Today: ${pageCounts.today} to work on, ${pageCounts.done ?? 0} done, ${pageCounts.overdue ?? 0} overdue. `
+        : '';
+      const summary = head +
+        `${real.length} item(s) ${filter === 'all' ? 'in total on this page' : `${filter} on this page`}` +
         (real.length ? `: ${Object.entries(byStep).map(([k, v]) => `${v} ${k}`).join(', ')}` : '') +
         (noTime ? `. ${noTime} have no time set` : '') +
         (items.length - real.length ? `. ${items.length - real.length} look like test entries` : '') +
         (more ? `. More available: call again with offset ${offset + limit}.` : '.');
       const structured = {
-        card: 'my-day', filter, date: todayPk(), offset, limit,
+        card: 'my-day', filter, date: todayPk(), offset, limit, day_counts: pageCounts,
         total: real.length, counts: byStep, no_time: noTime, test_count: items.length - real.length,
         items, next_offset: more ? offset + limit : null,
       };
@@ -61,19 +72,27 @@ export function registerMyDayTools(server, ctx) {
     }),
   );
 
-  server.registerTool(
+  const pickerUri = cardUri('lead-picker');
+  const registerPicker = (name, cfg, cb) => (pickerUri
+    ? registerAppTool(server, name, { ...cfg, _meta: { ui: { resourceUri: pickerUri } } }, cb)
+    : server.registerTool(name, cfg, cb));
+
+  registerPicker(
     'find_lead',
     {
       title: 'Find a lead',
       description:
-        'Find a lead or client in the employee\'s own WorksApp list by name or Lead ID. Returns at most 10 matches. ' +
-        'Only searches records this employee can already see in WorksApp.',
+        'Find a lead or client in the employee\'s own WorksApp list by name or Lead ID (at most 10 matches, most recent first). ' +
+        'One match: use it, and name it in the next preview. Several: the card lets the user choose; ask "Which one?" and never ' +
+        'guess between people. None: say "No lead called <name> in your leads" and suggest the lead ID. ' +
+        'Pass purpose (e.g. "Add a meeting · Sat 12 Dec 16:00") when the user is about to do something with the lead.',
       inputSchema: {
         query: z.string().trim().min(2).max(60).describe('Part of the name, or the numeric Lead ID'),
+        purpose: z.string().trim().max(80).optional().describe('What the user wants to do with the lead, shown on the picker'),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    guarded(ctx, 'find_lead', 'read', async ({ query }) => {
+    guarded(ctx, 'find_lead', 'read', async ({ query, purpose }) => {
       const data = await ctx.worksapp.get('/myday/more', {
         search: query, filter: 'all', type: 'p1', offset: 0, limit: 10, status: '',
       });
@@ -83,8 +102,12 @@ export function registerMyDayTools(server, ctx) {
         .filter((r) => String(r.lead_id) === query || String(r.name || '').toLowerCase().includes(q))
         .slice(0, 10)
         .map((r) => compactMyDay(r));
+      const reply = list.length === 0 ? `No lead called "${query}" in your leads. Try the lead ID.`
+        : list.length === 1 ? `Found ${list[0].name} (lead ${list[0].lead_id}).`
+        : `${list.length} of your leads match "${query}". Which one?`;
       return {
-        result: { query, count: list.length, matches: list },
+        result: { query, count: list.length, reply, matches: list },
+        structured: { card: 'lead-picker', query, purpose: purpose || null, matches: list },
         recordIds: list.map((i) => i.lead_id),
         rows: list.length,
       };

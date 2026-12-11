@@ -26,9 +26,9 @@ export function guarded(ctx, toolName, kind, handler) {
       if (!known) console.error(`[${toolName}]`, e);
       const network = e?.cause?.code && ['ENOTFOUND', 'ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET'].includes(e.cause.code);
       const msg = known ? e.message
-        : e?.name === 'TimeoutError' ? 'WorksApp did not answer within 20 seconds. Please try again.'
-        : network ? 'Cannot reach WorksApp right now. Check the internet connection or WORKSAPP_BASE_URL.'
-        : 'Something went wrong talking to WorksApp. The error was logged.';
+        : e?.name === 'TimeoutError' ? 'WorksApp is not answering right now. Nothing was changed. Please try again in a moment.'
+        : network ? 'WorksApp is not answering right now. Nothing was changed. Please try again in a moment.'
+        : 'Something went wrong talking to WorksApp. Nothing was changed. The error was logged.';
       return { isError: true, ...text(msg) };
     }
   };

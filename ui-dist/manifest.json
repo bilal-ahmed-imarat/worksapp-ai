@@ -1,10 +1,18 @@
 {
   "follow-up": {
-    "file": "follow-up-8d099c4b31.html",
-    "uri": "ui://worksapp/follow-up-8d099c4b31.html"
+    "file": "follow-up-7101353055.html",
+    "uri": "ui://worksapp/follow-up-7101353055.html"
+  },
+  "lead-picker": {
+    "file": "lead-picker-14a259d5cd.html",
+    "uri": "ui://worksapp/lead-picker-14a259d5cd.html"
   },
   "my-day": {
-    "file": "my-day-2e467f9bcc.html",
-    "uri": "ui://worksapp/my-day-2e467f9bcc.html"
+    "file": "my-day-6be1bd913c.html",
+    "uri": "ui://worksapp/my-day-6be1bd913c.html"
+  },
+  "schedule": {
+    "file": "schedule-d6732a16e4.html",
+    "uri": "ui://worksapp/schedule-d6732a16e4.html"
   }
 }

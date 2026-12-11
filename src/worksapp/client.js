@@ -11,10 +11,11 @@ const ALLOWED_ROUTES = [
   ['GET', /^\/login$/],
   ['POST', /^\/login$/],
   ['GET', /^\/myday\/more$/],                       // My Day list, also used for lead search
-  ['GET', /^\/diary\/tasks$/],                      // task list
+  ['GET', /^\/diary\/tasks$/],                      // personal diary to-do notes (NOT lead meetings/calls)
+  ['GET', /^\/my-tasks$/],                          // the employee's own meetings + calls ("My Tasks" page), by date
   ['POST', /^\/diary\/tasks\/[0-9a-f-]{36}\/complete$/], // complete one task (by uuid)
   ['POST', /^\/tasks\/store$/],                     // create one task
-  ['GET', /^\/myday$/],                            // page HTML, read ONLY for the employee's role + permission names
+  ['GET', /^\/myday$/],                            // page HTML: role, permission names, user id, My Day counts + list (nothing else kept)
   ['GET', /^\/more-deals$/],                       // own deals (paged)
   ['GET', /^\/more-clients$/],                     // own clients (paged)
   ['GET', /^\/more-leads$/],                       // own leads (paged)
@@ -35,9 +36,12 @@ const DENIED_PATTERNS = [
   /^\/(_debugbar|_ignition|development-logs)/i,
 ];
 
+const CACHE_TTL_MS = Number(process.env.READ_CACHE_SEC ?? 30) * 1000;
+const CACHE_MAX = 40;
+
 export class NotAllowedError extends Error {}
 export class SessionExpiredError extends Error {
-  constructor() { super('Your WorksApp sign-in has expired. Please reconnect WorksApp in Claude (Settings > Connectors).'); this.status = 401; }
+  constructor() { super('Please sign in to WorksApp again: your WorksApp session ended. In Claude open Settings > Connectors > WorksApp > Connect. It takes a few seconds; then ask again.'); this.status = 401; }
 }
 export class WorksAppError extends Error {
   constructor(message, status) { super(message); this.status = status; }
@@ -53,6 +57,9 @@ export class WorksAppClient {
     this.cookies = new Map(cookies ? Object.entries(cookies) : []);
     this.loggedIn = this.cookies.size > 0;
     this.onChange = onChange; // called when cookies change, so they can be saved
+    // Short read cache (per employee: one client per sign-in). Makes repeat questions and card
+    // refreshes instant and spares WorksApp. Any change (POST) empties it, so a save shows at once.
+    this.cache = new Map(); // key -> { at, value }
   }
 
   exportCookies() { return Object.fromEntries(this.cookies); }
@@ -78,16 +85,16 @@ export class WorksAppClient {
   // ---- low level -----------------------------------------------------------
   _checkAllowed(method, path) {
     if (method === 'DELETE' || DENIED_PATTERNS.some((re) => re.test(path))) {
-      throw new NotAllowedError(`Blocked: bulk, import, export, delete, transfer and admin actions are not available through Claude (${method} ${path}). Use WorksApp directly.`);
+      throw new NotAllowedError('That is not available in Claude, for anyone: bulk changes, imports, exports, deletes, transfers and admin actions stay in WorksApp. Nothing was changed.');
     }
     const ok = ALLOWED_ROUTES.some(([m, re]) => m === method && re.test(path));
-    if (!ok) throw new NotAllowedError(`Blocked by gateway allowlist: ${method} ${path}`);
+    if (!ok) throw new NotAllowedError('That is not something I can do from Claude yet. You can do it in WorksApp. Nothing was changed.');
   }
 
   async _raw(method, path, { query, body, html = false } = {}) {
     this._checkAllowed(method, path);
     if (body && Object.values(body).some((v) => Array.isArray(v) && v.length > 1)) {
-      throw new NotAllowedError('Blocked: only one record can be changed at a time through Claude.');
+      throw new NotAllowedError('Only one record can be changed at a time through Claude, after a yes. Nothing was changed.');
     }
     const url = new URL(this.baseUrl + path);
     if (query) for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
@@ -96,7 +103,7 @@ export class WorksAppClient {
       ...(html ? {} : { 'X-Requested-With': 'XMLHttpRequest' }),
       Origin: this.baseUrl,
       Referer: this.baseUrl + '/',
-      'User-Agent': 'worksapp-gateway/0.1',
+      'User-Agent': 'WorksApp-Claude-Gateway/0.6',
     };
     const cookie = this._cookieHeader();
     if (cookie) headers.Cookie = cookie;
@@ -109,7 +116,7 @@ export class WorksAppClient {
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       redirect: 'manual',
-      signal: AbortSignal.timeout(20_000), // never hang a Claude request on a slow WorksApp
+      signal: AbortSignal.timeout(15_000), // never hang a Claude request on a slow WorksApp
     });
     this._storeCookies(res);
     return res;
@@ -163,7 +170,32 @@ export class WorksAppClient {
     return false;
   }
 
-  get(path, query) { return this.request('GET', path, { query }); }
-  getHtml(path, query) { return this.request('GET', path, { query, html: true }); }
-  post(path, body) { return this.request('POST', path, { body }); }
+  // Reads go through the cache; identical reads that arrive together share one WorksApp call.
+  _cached(key, load) {
+    const hit = this.cache.get(key);
+    if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value;
+    const value = load();
+    this.cache.set(key, { at: Date.now(), value });
+    value.catch(() => this.cache.delete(key));
+    if (this.cache.size > CACHE_MAX) this.cache.delete(this.cache.keys().next().value); // oldest first
+    return value;
+  }
+  _key(kind, path, query) {
+    const q = query ? Object.entries(query).filter(([, v]) => v !== undefined && v !== null).sort(([a], [b]) => a.localeCompare(b)) : [];
+    return `${kind} ${path}?${new URLSearchParams(q.map(([k, v]) => [k, String(v)]))}`;
+  }
+  clearCache() { this.cache.clear(); }
+
+  get(path, query, { fresh = false } = {}) {
+    if (fresh) this.cache.delete(this._key('json', path, query));
+    return this._cached(this._key('json', path, query), () => this.request('GET', path, { query }));
+  }
+  getHtml(path, query, { fresh = false } = {}) {
+    if (fresh) this.cache.delete(this._key('html', path, query));
+    return this._cached(this._key('html', path, query), () => this.request('GET', path, { query, html: true }));
+  }
+  async post(path, body) {
+    this.clearCache();
+    try { return await this.request('POST', path, { body }); } finally { this.clearCache(); }
+  }
 }

@@ -15,7 +15,7 @@ test('sign-in page: only the hashed script, nothing loaded from outside, input e
 
 test('connected page goes back to Claude by itself and escapes the address', () => {
   const html = connectedPage('https://claude.ai/api/mcp/auth_callback?code=abc&state=x"y');
-  assert.match(html, /http-equiv="refresh" content="1;url=https:\/\/claude\.ai\/api\/mcp\/auth_callback\?code=abc&amp;state=x&quot;y"/);
+  assert.match(html, /http-equiv="refresh" content="2;url=https:\/\/claude\.ai\/api\/mcp\/auth_callback\?code=abc&amp;state=x&quot;y"/);
   assert.match(html, /Connected/);
   assert.match(errorPage('<b>'), /&lt;b&gt;/);
 });

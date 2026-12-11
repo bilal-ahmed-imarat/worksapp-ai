@@ -12,7 +12,7 @@ const c = new WorksAppClient({ baseUrl: 'https://example.invalid', email: 'x@y.z
 test(`all ${routes.length} bulk/export/delete/transfer/admin routes are blocked`, () => {
   assert.ok(routes.length > 100);
   for (const [method, path] of routes) {
-    assert.throws(() => c._checkAllowed(method, path), (e) => e instanceof NotAllowedError && /^Blocked:/.test(e.message), `${method} ${path} was not hard-blocked`);
+    assert.throws(() => c._checkAllowed(method, path), (e) => e instanceof NotAllowedError && /not available in Claude, for anyone/.test(e.message), `${method} ${path} was not hard-blocked`);
   }
 });
 
